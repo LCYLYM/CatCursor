@@ -1,0 +1,24 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>猫猫指针 · 新手使用教程</title><style>body{margin:40px auto;max-width:780px;padding:0 24px;font:16px/1.8 -apple-system,sans-serif;color:#252630;background:#faf9f7}h1{font-size:30px}h2{font-size:20px;margin-top:28px}a{color:#2966b2}code{font-size:14px}.tip{padding:14px 18px;background:#eaf2e9;border-radius:12px}</style><body>
+<h1>猫猫指针 · 新手使用教程</h1><p>1.2.0 · 普通的鼠标指针 V1.5（修复版）</p>
+<p>原作者 <a href="https://b23.tv/9GbiRGo">happycatdogt</a>　·　<a href="https://github.com/LCYLYM">改装by 生鱼安乐</a></p>
+<h2>1. 安装</h2><p>打开 DMG，将 CatCursor.app 拖到 Applications（应用程序）。推出 DMG，再从应用程序打开“猫猫指针”。请勿直接在安装盘内开启自启。</p>
+<p>Apple Silicon 包适用于 M 系列芯片，Intel 包适用于 Intel 芯片；通用包包含两种架构。可在苹果菜单“关于本机”查看芯片和 macOS 版本。Intel 的构建最低版本为 macOS 10.15，Apple Silicon 为 macOS 11；旧系统和 Intel 真机仍需对应设备验证。本机验证为 Apple Silicon / macOS 26.5.2。</p>
+<p>应用为本地签名，未做 Apple 公证。如果系统阻止打开，请先确认来源，再按系统提示在“隐私与安全性”中允许这次打开；不要关闭系统安全保护。</p>
+<h2>首次被系统拦截时</h2><p>当前版本采用本地签名，没有 Developer ID 公证。先尝试打开应用，再进入“系统设置 → 隐私与安全性”，在安全性区域找到猫猫指针并点击“仍要打开”，按系统提示确认。这一步由你本人操作。</p>
+<p><a href="x-apple.systempreferences:com.apple.preference.security">打开隐私与安全性设置</a>。若系统不响应链接，请从苹果菜单手动进入系统设置。旧系统对应“系统偏好设置 → 安全性与隐私 → 通用”。</p>
+<p>确认安装包来源可信、完整之后，如果仍因下载隔离标记无法打开，可以打开终端，对已经拖入 Applications 的应用执行：</p><pre><code>xattr -d com.apple.quarantine "/Applications/CatCursor.app"</code></pre>
+<p>如果包内文件也带有隔离标记，可使用递归版本：</p><pre><code>xattr -dr com.apple.quarantine "/Applications/CatCursor.app"</code></pre>
+<p>其他安装位置请替换引号中的路径，或将应用拖进终端填入路径。提示“没有此属性”表示该文件没有隔离标记。执行后重新打开应用。命令只移除指定应用的下载隔离标记，不会完成签名或公证，也不能修复损坏或恶意软件提示；遇到此类提示应停止并核实安装包。无需 sudo，也不要关闭 Gatekeeper。</p>
+<p>参考：<a href="https://support.apple.com/en-au/guide/mac-help/-mh40616/mac">Apple：打开未知开发者的应用</a>、<a href="https://developer.apple.com/developer-id/">Developer ID 签名与公证</a>。</p>
+<h2>2. 第一次确认</h2><p>打开应用后点击底部“新手引导”，按浮层提示完成选择、试用、确认、后台使用与恢复说明。可以随时结束；引导不会替你自动确认。</p><ol><li>保留默认“原始全帧 / 32 pt”。</li><li>需要长期使用时，保持勾选“确认后登录自动使用，并在异常退出后恢复运行”。</li><li>点击“试用这套指针”，移动鼠标、拖动窗口并试点链接。</li><li>20 秒内点击“保留使用”。没有确认会自动恢复。</li></ol>
+<p class="tip">确认成功后记住这套皮肤。下次登录桌面会自动启动并替换，控制面板收起到菜单栏，不需要再点确认。自启从登录桌面开始；系统登录界面和 FileVault 解锁界面仍使用系统指针。</p>
+<h2>3. 日常使用</h2><p>关闭控制面板或按 ⌘H 只收起窗口，皮肤继续运行。菜单栏“猫猫”可重新打开面板。启用后面板暂停预览以降低占用，实际皮肤持续播放。</p>
+<p>睡眠或切换用户时先恢复系统指针，唤醒并回到当前用户会话后自动继续。工作进程异常退出时先释放皮肤再重连；登录服务负责重新打开异常退出的界面。连续启用失败会暂停重试，可从菜单栏检查诊断并重新试用。</p>
+<h2>4. 更换皮肤与大小</h2><p>自动模式根据系统指针类型切换。勾选“固定使用所选素材”可从左侧任选 17 种素材，并直接切换。动画模式或尺寸改变后，重新点击试用并确认，才会保存为下次使用的设置。</p>
+<p>全帧模式保留全部 830 个原始帧和每帧 1/30 秒的播放时间。兼容模式抽样为每圈最多 24 帧；平滑模式采用时间融合；静态模式使用第一帧。动画帧率与鼠标位置更新分别处理。支持 24、32、48 pt。</p>
+<h2>5. 暂停、退出与关闭自启</h2><p>“恢复原指针”、本窗口 Esc 或全局 ⌃⌥⌘R 会恢复并停止自动替换，保活不会把皮肤重新打开。需要恢复皮肤时，重新试用并确认。</p>
+<p>菜单“恢复并退出”或 ⌘Q 会停止自动替换并退出界面。取消自启复选框会移除本应用的登录服务；当前皮肤仍可使用。要卸载，先取消自启，再恢复并退出，最后将应用移到废纸篓。</p>
+<p>如果系统禁用了后台项目，请在系统设置的“登录项与扩展”中允许猫猫指针，再重新勾选自启。启用、恢复或服务安装失败会显示在面板。</p>
+<h2>使用范围与排查</h2><p>透明皮肤窗口不接收点击，位置和热点跟随鼠标。普通桌面应用与 Dock 已在本机验证。未知自定义指针使用普通选择皮肤；游戏自行绘制的指针、安全界面及其他显示器尚未验收。请勿同时启用其他指针主题软件。</p>
+<p>出现异常时先按恢复快捷键，再打开面板“复制诊断”或“打开日志”。诊断不包含屏幕截图、键盘输入或其他应用内容，也不上传数据。尚未量化屏幕最终呈现延迟。</p>
+<h2>素材授权</h2><p>原作素材由 <a href="https://b23.tv/9GbiRGo">happycatdogt</a> 免费发布，供免费学习交流，传播请保留作者署名，请勿出售素材。macOS 改装：<a href="https://github.com/LCYLYM">改装by 生鱼安乐</a>。</p></body></html>

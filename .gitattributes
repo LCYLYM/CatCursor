@@ -1,0 +1,5 @@
+Originals/** -text -whitespace
+*.png binary
+*.gif binary
+*.icns binary
+*.zip binary
