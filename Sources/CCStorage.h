@@ -19,3 +19,7 @@ FOUNDATION_EXPORT NSDictionary *CCValidateAssets(void);
 FOUNDATION_EXPORT NSString *CCRestoreNotification(void);
 
 FOUNDATION_EXPORT CGImageRef CCCreateDecodedImage(CGImageRef source) CF_RETURNS_RETAINED;
+FOUNDATION_EXPORT BOOL CCValidPointSize(NSInteger pointSize);
+FOUNDATION_EXPORT CGImageRef CCResampleStripImage(CGImageRef source,NSUInteger frames,size_t targetSide) CF_RETURNS_RETAINED;
+FOUNDATION_EXPORT CGImageRef CCLoadVariantStrip(NSDictionary *role,NSString *mode,size_t targetPixels,NSError **error) CF_RETURNS_RETAINED;
+FOUNDATION_EXPORT NSData *CCEncodePNG(CGImageRef image);

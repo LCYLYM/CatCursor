@@ -62,7 +62,8 @@ static NSData *readOwn(NSString *path,NSError **error){
 NSDictionary *CCReadJournal(NSError **error){
     NSData *data=readOwn(Path(@"active-session.plist"),error);if(!data)return nil;
     id obj=[NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:error];
-    if(![obj isKindOfClass:NSDictionary.class]||![obj[@"schema"] isKindOfClass:NSNumber.class]||[obj[@"schema"] integerValue]!=1||
+    if(![obj isKindOfClass:NSDictionary.class]||![obj[@"schema"] isKindOfClass:NSNumber.class]||
+       ([obj[@"schema"] integerValue]!=1&&[obj[@"schema"] integerValue]!=2)||
        ![obj[@"originals"] isKindOfClass:NSArray.class]||[obj[@"originals"] count]<1||[obj[@"originals"] count]>128||
        ![obj[@"session"] isKindOfClass:NSString.class]){
         fail(error,4,@"恢复文件结构异常，已保留原文件。请不要删除数据目录。");return nil;}
@@ -191,4 +192,95 @@ CGImageRef CCCreateDecodedImage(CGImageRef source) {
     CGColorSpaceRelease(colors);if(!context)return NULL;
     CGContextDrawImage(context,CGRectMake(0,0,width,height),source);
     CGImageRef result=CGBitmapContextCreateImage(context);CGContextRelease(context);return result;
+}
+BOOL CCValidPointSize(NSInteger pointSize) {
+    return pointSize==24||pointSize==32||pointSize==40||pointSize==48||pointSize==64;
+}
+CGImageRef CCResampleStripImage(CGImageRef source,NSUInteger frames,size_t targetSide) {
+    if(!source||frames<1||targetSide<1||targetSide>256)return NULL;
+    size_t sw=CGImageGetWidth(source),sh=CGImageGetHeight(source);
+    if(!sw||sh<frames||(sh%frames)!=0)return NULL;
+    size_t frameH=sh/frames;
+    CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx=CGBitmapContextCreate(NULL,targetSide,targetSide*frames,8,targetSide*4,cs,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if(!ctx)return NULL;
+    CGContextSetInterpolationQuality(ctx,kCGInterpolationHigh);
+    for(NSUInteger i=0;i<frames;i++){
+        CGImageRef crop=CGImageCreateWithImageInRect(source,CGRectMake(0,(CGFloat)(i*frameH),(CGFloat)sw,(CGFloat)frameH));
+        if(!crop){CGContextRelease(ctx);return NULL;}
+        // CGBitmapContext origin is bottom-left; frame 0 sits at the top of the strip.
+        CGFloat destY=(CGFloat)((frames-1-i)*targetSide);
+        CGContextDrawImage(ctx,CGRectMake(0,destY,(CGFloat)targetSide,(CGFloat)targetSide),crop);
+        CGImageRelease(crop);
+    }
+    CGImageRef out=CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return out;
+}
+static CGImageRef decodeAssetSheet(NSDictionary *info,NSError **error) {
+    NSData *d=CCAssetData(info,error);
+    if(!d)return NULL;
+    CGImageSourceRef src=CGImageSourceCreateWithData((__bridge CFDataRef)d,NULL);
+    CGImageRef raw=src?CGImageSourceCreateImageAtIndex(src,0,(__bridge CFDictionaryRef)@{(__bridge NSString*)kCGImageSourceShouldCacheImmediately:@YES}):NULL;
+    if(src)CFRelease(src);
+    if(!raw){fail(error,8,@"素材图像解码失败。");return NULL;}
+    CGImageRef decoded=CCCreateDecodedImage(raw);
+    CGImageRelease(raw);
+    if(!decoded)fail(error,8,@"素材像素解码失败。");
+    return decoded;
+}
+CGImageRef CCLoadVariantStrip(NSDictionary *role,NSString *mode,size_t targetPixels,NSError **error) {
+    NSDictionary *variant=role[@"variants"][mode];
+    if(![variant isKindOfClass:NSDictionary.class]){fail(error,7,@"动画模式缺失。");return NULL;}
+    NSString *key=[NSString stringWithFormat:@"%zu",targetPixels];
+    if(variant[@"sheets"][key])return decodeAssetSheet(variant[@"sheets"][key],error);
+    NSUInteger frames=[variant[@"frames"] unsignedIntegerValue];
+    if(frames<1){fail(error,7,@"动画帧数非法。");return NULL;}
+    if(targetPixels<=96&&variant[@"sheets"][@"96"]){
+        CGImageRef base=decodeAssetSheet(variant[@"sheets"][@"96"],error);
+        if(!base)return NULL;
+        CGImageRef resampled=CCResampleStripImage(base,frames,targetPixels);
+        CGImageRelease(base);
+        if(!resampled)fail(error,8,@"素材重采样失败。");
+        return resampled;
+    }
+    // For high-DPI sizes (>96 px, e.g. 64pt@2x = 128px), sample directly from lossless originalSheet.
+    CGImageRef orig=decodeAssetSheet(role[@"originalSheet"],error);
+    if(!orig)return NULL;
+    NSArray *indices=variant[@"sourceFrameIndices"];
+    NSUInteger origFrames=[role[@"originalFrames"] unsignedIntegerValue];
+    size_t sw=CGImageGetWidth(orig),sh=CGImageGetHeight(orig);
+    if(![indices isKindOfClass:NSArray.class]||indices.count!=frames||origFrames<1||sh!=sw*origFrames){
+        CGImageRelease(orig);fail(error,8,@"原始素材索引异常。");return NULL;
+    }
+    CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx=CGBitmapContextCreate(NULL,targetPixels,targetPixels*frames,8,targetPixels*4,cs,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if(!ctx){CGImageRelease(orig);fail(error,8,@"高清素材画布创建失败。");return NULL;}
+    CGContextSetInterpolationQuality(ctx,kCGInterpolationHigh);
+    for(NSUInteger i=0;i<frames;i++){
+        NSUInteger srcIdx=[indices[i] unsignedIntegerValue];
+        if(srcIdx>=origFrames){CGContextRelease(ctx);CGImageRelease(orig);fail(error,8,@"素材帧索引越界。");return NULL;}
+        CGImageRef crop=CGImageCreateWithImageInRect(orig,CGRectMake(0,(CGFloat)(srcIdx*sw),(CGFloat)sw,(CGFloat)sw));
+        if(!crop){CGContextRelease(ctx);CGImageRelease(orig);fail(error,8,@"素材帧裁剪失败。");return NULL;}
+        CGFloat destY=(CGFloat)((frames-1-i)*targetPixels);
+        CGContextDrawImage(ctx,CGRectMake(0,destY,(CGFloat)targetPixels,(CGFloat)targetPixels),crop);
+        CGImageRelease(crop);
+    }
+    CGImageRelease(orig);
+    CGImageRef out=CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if(!out)fail(error,8,@"高清素材输出失败。");
+    return out;
+}
+NSData *CCEncodePNG(CGImageRef image) {
+    if(!image)return nil;
+    NSMutableData *d=[NSMutableData data];
+    CGImageDestinationRef dest=CGImageDestinationCreateWithData((__bridge CFMutableDataRef)d,CFSTR("public.png"),1,NULL);
+    if(!dest)return nil;
+    CGImageDestinationAddImage(dest,image,NULL);
+    BOOL ok=CGImageDestinationFinalize(dest);
+    CFRelease(dest);
+    return ok?d:nil;
 }

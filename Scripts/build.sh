@@ -2,6 +2,7 @@
 # Offline native build: only Apple's installed command-line tools are needed.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VERSION="${CC_VERSION:-2.1.0}"
 if [[ "${1:-}" == "--help" ]]; then
   echo 'Usage: Scripts/build.sh   (macOS with installed Apple Command Line Tools)'
   echo 'Optional ARCHS="arm64 x86_64"; SIGN_IDENTITY="-" (local ad-hoc signing).'
@@ -19,7 +20,7 @@ ARCHS="${ARCHS:-arm64 x86_64}"
 mkdir -p "$ROOT/build" "$ROOT/dist"
 exec > >(tee "$ROOT/build/build.log") 2>&1
 trap 's=$?; if ((s)); then echo "构建失败，退出码 ${s}。完整日志：$ROOT/build/build.log"; fi' EXIT
-printf '\nCatCursorSafe 1.2.0 | %s | SDK %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$SDK"
+printf '\nCatCursor %s | %s | SDK %s\n' "$VERSION" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$SDK"
 "$CLANG" --version
 objects=(); binaries=()
 for arch in $ARCHS; do
@@ -28,15 +29,18 @@ for arch in $ARCHS; do
   out="$ROOT/build/$arch"; mkdir -p "$out"; objects=()
   for name in main CCApp CCSession CCStorage CCNativeEngine CCSkinEngine CCTestWindow CCWorker; do
     obj="$out/$name.o"
-    "$CLANG" -arch "$arch" -isysroot "$SDK" -mmacosx-version-min="$MIN_VERSION" -fobjc-arc -fblocks -O2 -g -ffile-prefix-map="$ROOT"=. -fdebug-prefix-map="$ROOT"=. \
+    "$CLANG" -arch "$arch" -isysroot "$SDK" -mmacosx-version-min="$MIN_VERSION" -fobjc-arc -fblocks -O2 \
+      -ffile-prefix-map="$ROOT"=. -fdebug-prefix-map="$ROOT"=. \
       -Wall -Wextra -Werror=return-type -Werror=implicit-function-declaration \
       -I "$ROOT/Sources" -c "$ROOT/Sources/$name.m" -o "$obj"
     objects+=("$obj")
   done
-  "$CLANG" -arch "$arch" -isysroot "$SDK" -mmacosx-version-min="$MIN_VERSION" -std=c11 -O2 -g -ffile-prefix-map="$ROOT"=. -fdebug-prefix-map="$ROOT"=. -Wall -Wextra -Werror \
+  "$CLANG" -arch "$arch" -isysroot "$SDK" -mmacosx-version-min="$MIN_VERSION" -std=c11 -O2 \
+    -ffile-prefix-map="$ROOT"=. -fdebug-prefix-map="$ROOT"=. -Wall -Wextra -Werror \
     -c "$ROOT/Sources/CCSafety.c" -o "$out/CCSafety.o"
   objects+=("$out/CCSafety.o")
   "$CLANG" -arch "$arch" -isysroot "$SDK" -mmacosx-version-min="$MIN_VERSION" "${objects[@]}" \
+    -Wl,-dead_strip \
     -framework Cocoa -framework QuartzCore -framework CoreGraphics -framework ApplicationServices -framework ImageIO \
     -framework Security -framework Carbon -lproc -o "$out/CatCursor"
   binaries+=("$out/CatCursor")
@@ -45,12 +49,26 @@ done
 STAGE="$(mktemp -d "${TMPDIR:-/tmp/}catcursor-build.XXXXXX")"
 APP="$STAGE/CatCursor.app"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 /usr/bin/lipo -create "${binaries[@]}" -output "$APP/Contents/MacOS/CatCursor"
+# Strip debug/local symbols so no build-machine paths or N_OSO entries ever ship.
+/usr/bin/strip -S -x "$APP/Contents/MacOS/CatCursor"
 /bin/cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
-/usr/bin/ditto "$ROOT/Resources/Theme" "$APP/Contents/Resources/Theme"
-/bin/cp "$ROOT/Resources/Tutorial.json" "$ROOT/Resources/AppIcon.icns" "$ROOT/Resources/帮助.html" "$APP/Contents/Resources/"
+/usr/bin/ditto --norsrc --noextattr "$ROOT/Resources/Theme" "$APP/Contents/Resources/Theme"
+/usr/bin/ditto --norsrc --noextattr "$ROOT/Resources/Tutorial.json" "$APP/Contents/Resources/Tutorial.json"
+/usr/bin/ditto --norsrc --noextattr "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+/usr/bin/ditto --norsrc --noextattr "$ROOT/Resources/帮助.html" "$APP/Contents/Resources/帮助.html"
 /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 10.15" "$APP/Contents/Info.plist"
 /usr/bin/plutil -lint "$APP/Contents/Info.plist"
 /usr/bin/xattr -cr "$APP"
+# Hard privacy gate: refuse to publish if binary leaks local user/workspace paths.
+if /usr/bin/strings -a "$APP/Contents/MacOS/CatCursor" | grep -E "/Users/|/Volumes/|/home/" >/dev/null 2>&1; then
+  echo '隐私检查失败：二进制字符串包含本机路径，已中止发布。' >&2; exit 4
+fi
+if [[ -n "${USER:-}" ]] && /usr/bin/strings -a "$APP/Contents/MacOS/CatCursor" | grep -F "/$USER/" >/dev/null 2>&1; then
+  echo '隐私检查失败：二进制字符串包含当前用户名路径，已中止发布。' >&2; exit 4
+fi
+if /usr/bin/nm -ap "$APP/Contents/MacOS/CatCursor" 2>/dev/null | grep -E "OSO|/Users/" >/dev/null 2>&1; then
+  echo '隐私检查失败：Mach-O 符号表包含 N_OSO 本机路径，已中止发布。' >&2; exit 4
+fi
 /usr/bin/codesign --force --sign "${SIGN_IDENTITY:--}" --timestamp=none "$APP"
 /usr/bin/codesign --verify --strict --verbose=2 "$APP"
 /usr/bin/lipo -info "$APP/Contents/MacOS/CatCursor"
@@ -64,9 +82,7 @@ if [[ -e "$DEST" || -L "$DEST" ]]; then
   [[ ! -L "$DEST" && -f "$DEST/Contents/Info.plist" ]] || { echo 'dist 目标不是可替换的本程序。'; exit 3; }
   id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$DEST/Contents/Info.plist")"
   [[ "$id" == org.local.CatCursorSafe ]] || { echo 'dist 中存在另一个应用，拒绝覆盖。'; exit 3; }
-  # A build must not terminate an existing running app implicitly. Keep old bytes instead.
   /bin/mv "$DEST" "$ROOT/build/previous-app-$(date '+%Y%m%d-%H%M%S')-$$.app"
 fi
 /bin/mv "$APP" "$DEST"; /bin/rmdir "$STAGE"
-echo "构建与只读测试成功：$DEST"
-echo '本机构建完成。实时皮肤与恢复验收见 Docs/TESTING.md。'
+echo "构建、隐私检查与只读测试成功：$DEST"

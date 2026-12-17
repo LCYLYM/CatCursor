@@ -1,27 +1,25 @@
-# Testing · 验证范围
+# Testing · 验证范围（2.1.0）
 
-## macOS 26.5.2 / Apple Silicon
-
-The 1.2.0 application was installed and used on a physical Mac. The following behavior was observed during development:
-
-- 43 live checks covering skin modes, sizes, cursor roles and restoration.
-- Confirmed preferences survive process restarts; both worker and application crash recovery resume the confirmed skin.
-- Restore and explicit quit disable automatic application. Closing the window keeps the skin active.
-- The five-step guide completes through actual trial and confirmation actions.
-- The user confirmed that pointer dragging felt responsive after the window-submission fix. This is qualitative feedback, not a measured latency figure.
-
-1.2.0 已在 Apple Silicon / macOS 26.5.2 安装使用。开发期间完成 43 项真实皮肤与恢复检查、自启服务注册、主进程及工作进程异常恢复、主动恢复和退出、新手引导实际操作。鼠标拖动手感经用户确认；尚无端到端物理延迟测量。
-
-## Reproduce · 复现
+## 自动化与本机验证命令
 
 ```sh
+# 1. 通用架构构建、脱敏门禁、素材自检与 C 安全事务（UBSan）
 bash Scripts/build.sh
+
+# 2. 离线资产包完整性与 C 安全测试
 bash Scripts/test.sh
+
+# 3. 打包 Universal / AppleSilicon / Intel 三版 DMG
+python3 Tools/package_variants.py
+
+# 4. 开源脱敏全面审计
+python3 Tools/privacy_audit.py --app dist/CatCursor.app \
+  --dmg dist/CatCursor-2.1.0-Universal.dmg \
+  --dmg dist/CatCursor-2.1.0-AppleSilicon.dmg \
+  --dmg dist/CatCursor-2.1.0-Intel.dmg
 ```
 
-The build runs 340 bundled variant-sheet checks and 8,394 C safety assertions. The Python source audit also checks original sheets, archive integrity and hashes.
-
-Live tests temporarily change the pointer. Save work and run them deliberately:
+真实系统光标冒烟测试（会短暂切换并还原指针）：
 
 ```sh
 clang -fobjc-arc -framework Cocoa Tests/cursor_surface_probe.m -o build/cursor_surface_probe
@@ -29,16 +27,12 @@ python3 Tests/test_skin_live.py --allow-cursor-changes --section quick
 python3 Tests/test_skin_live.py --allow-cursor-changes --section recovery
 ```
 
-## Device coverage · 设备覆盖
+## 验证覆盖矩阵
 
-| Surface | Status |
+| 验证项 | 说明 |
 | :-- | :-- |
-| Apple Silicon, macOS 26.5.2, installed skin and restore | PASS — observed during development |
-| LaunchAgent registration and real process crash recovery | PASS — observed during development |
-| Full reboot/login, physical sleep/wake, user switching | BLOCKED — device lifecycle not tested |
-| Intel hardware / older macOS | BLOCKED — target devices unavailable |
-| Fresh internet download through Gatekeeper | BLOCKED — first-download flow not tested end to end |
-
-Minimum deployment targets (Intel 10.15, Apple Silicon 11.0) describe the binaries, not a promise of working on every matching system. The application uses private cursor APIs, whose behavior can change between macOS versions. The supervisor detects a missing application process; recovery from an application that remains alive but hangs has not been validated.
-
-最低构建版本不代表对应设备已通过运行验收。程序使用私有光标接口，系统升级可能改变其行为。保活检查进程是否存在；持续挂起但未退出的主进程尚未验证恢复。
+| Apple Silicon / macOS 27.0.1 原生注册与独立回读 | 实机验证 `Arrow / ArrowS / IBeam / cursor.*` 注册、消费者同步与像素级还原 |
+| Apple Silicon / macOS 27.0.1 皮肤全帧与恢复 | 实机验证 17 角色、20s 超时、心跳中断与崩溃恢复 |
+| 截图 / 多屏拖拽 / UU 远程等真实第三方软件交互 | 需在实际桌面与远控客户端中人工验收 |
+| Intel 真机与旧 macOS 版本 | 仅具备构建目标（Intel 10.15 / Apple Silicon 11.0），待对应设备实测 |
+| 完整重启登录 / 物理休眠唤醒 | 需在目标设备上实测生命周期恢复 |

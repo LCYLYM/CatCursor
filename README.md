@@ -4,18 +4,18 @@
 
 <p align="center">
   <b>让 Mac 的鼠标，也变成那只猫。</b><br>
-  happycatdogt 的猫猫指针，现在可以在 macOS 上用了。
+  happycatdogt《普通的鼠标指针 V1.7》macOS 版 · 原生稳定与完整全帧双引擎。
 </p>
 
 <p align="center">
   <a href="https://github.com/LCYLYM/CatCursor/releases/latest"><b>下载 / Download</b></a> ·
-  <a href="#三步开始">开始使用</a> ·
+  <a href="#怎么选模式">模式说明</a> ·
   <a href="README.en.md">English</a> ·
   <a href="https://b23.tv/9GbiRGo">原作者 happycatdogt</a>
 </p>
 
 <p align="center">
-  <img alt="Version 1.2.0" src="https://img.shields.io/badge/version-1.2.0-61733c?style=flat-square">
+  <img alt="Version 2.1.0" src="https://img.shields.io/badge/version-2.1.0-61733c?style=flat-square">
   <img alt="macOS" src="https://img.shields.io/badge/platform-macOS-34382e?style=flat-square">
   <a href="LICENSE-CODE.txt"><img alt="Code license MIT" src="https://img.shields.io/badge/code-MIT-61733c?style=flat-square"></a>
 </p>
@@ -26,80 +26,64 @@
 
 <img src="Docs/media/details.gif" alt="深色背景上的文字选择、链接和移动指针动画" width="720">
 
-<sub>预览由应用内的原始素材帧制作，放大展示；不是桌面录屏，也不是鼠标跟随延迟的演示。GIF 的计时精度与实际应用不同。</sub>
+<sub>预览由应用内的 V1.7 原始素材帧制作，放大展示；GIF 帧时长与系统实际渲染存在细微差异。</sub>
 
-CatCursor 把 [happycatdogt](https://b23.tv/9GbiRGo) 的《普通的鼠标指针 V1.5（修复版）》带到 macOS。原作已有 Windows / Linux 版本，这个项目负责 Mac 上的显示、跟随、恢复和日常使用。
+CatCursor 2.1 将 [happycatdogt](https://b23.tv/9GbiRGo) 的《普通的鼠标指针 V1.7》带到 macOS，补齐双斜向动态调整指针与修正热点，同时整合原生系统光标注册与加固后的完整全帧皮肤引擎。
 
-- **17 种指针，830 帧原始画面。** 保留完整动画，也可以固定使用自己最喜欢的一只。
-- **试用后再留下。** 确认保留才保存使用状态；可以随时恢复系统指针。
-- **登录后继续用。** 开启自启后自动应用已确认的设置，进程异常退出后尝试恢复运行。
-- **关掉面板，猫还在。** 菜单栏随时打开设置；主动恢复或退出会停止自动替换。
-- **新手引导。** 点击按钮，跟着五步提示完成实际试用和确认。
+- **V1.7 全量 17 种角色、1,128 帧原始画面**：新增双斜向 150 帧动画，对齐 V1.7 精确点击热点。
+- **默认完整全帧模式**：30 fps 完整播放全部 1,128 帧动画并支持固定单只猫，内置不卡边缘、任务栏与切换应用防掉线、安全输入与截图自动让位机制。
+- **一键切换稳定原生模式**：直接注册到 macOS 原生光标系统（29 槽位），零悬浮窗、零隐藏真光标；在特殊截图、跨屏边缘拖拽与远程控制（UU 远程/ToDesk/向日葵/屏幕共享等）下更稳定，内置运动感知清晰 24 帧采样。
+- **安全可逆**：20 秒试用自动还原、原子备份与独立崩溃守护、菜单栏一键暂停让位、⌃⌥⌘R 全局恢复、可选登录自启。
 
 <img src="Docs/media/gallery.png" alt="全部 17 种猫猫指针素材及各自动画帧数" width="100%">
+
+## 怎么选模式
+
+| 模式 | 特点 | 推荐场景 |
+| :-- | :-- | :-- |
+| **完整全帧（默认）** | 30 fps 完整播放 V1.7 原作 1,128 帧动画，支持“固定单只猫”全桌面常驻，支持任务栏/切应用防掉线与截图自动让位 | 想要最流畅的完整 206 帧猫猫动画或固定单只猫 |
+| **稳定原生** | 系统原生硬件指针（29 槽位），不隐藏真光标、极低占用，内置运动优化清晰 24 帧与休眠/切屏自动补刷 | 远程控制（UU 远程等）、特殊截图工具、追求零覆盖层原厂稳定 |
+
+受 macOS 原生光标接口 24 帧上限限制，原生模式无法直接播放 206 帧；CatCursor 默认对原生 24 帧做了运动感知清晰采样（压缩长静止发呆帧，保持清晰不拖影），若希望还原原速 24 帧或静态首帧可在面板右上角“更多”菜单切换。
 
 ## 下载
 
 | 你的 Mac | 安装包 | 最低构建目标 |
 | :-- | :-- | :-- |
-| Apple Silicon，M 系列 | [Apple Silicon DMG](https://github.com/LCYLYM/CatCursor/releases/download/v1.2.0/CatCursor-1.2.0-AppleSilicon.dmg) | macOS 11.0 |
-| Intel | [Intel DMG](https://github.com/LCYLYM/CatCursor/releases/download/v1.2.0/CatCursor-1.2.0-Intel.dmg) | macOS 10.15 |
-| 不确定 / 两种芯片都要 | [Universal DMG](https://github.com/LCYLYM/CatCursor/releases/download/v1.2.0/CatCursor-1.2.0-Universal.dmg) | 按芯片区分，同上 |
+| Apple Silicon（M 系列） | [Apple Silicon DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.0/CatCursor-2.1.0-AppleSilicon.dmg) | macOS 11.0 |
+| Intel | [Intel DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.0/CatCursor-2.1.0-Intel.dmg) | macOS 10.15 |
+| 通用双架构 | [Universal DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.0/CatCursor-2.1.0-Universal.dmg) | 按芯片区分，同上 |
 
-**已实机使用：Apple Silicon / macOS 26.5.2。** Intel 和旧系统尚未实机验证，最低构建目标不代表兼容性保证。完整重启登录、睡眠唤醒和切换用户也仍待设备验证。详见[验证范围](Docs/TESTING.md)。
+**已实机验证：Apple Silicon / macOS 27.0.1（原生与皮肤路径、回读恢复及安全事务）。** Intel 与旧系统仍待对应设备验证；详情见 [Docs/TESTING.md](Docs/TESTING.md)。
 
 ## 三步开始
 
-1. 打开 DMG，把 **CatCursor.app** 拖到 **Applications**，再从应用程序文件夹打开。
-2. 使用默认的 **原始全帧 / 32 pt**，点击试用，移动鼠标看看效果。
-3. 手感合适就**确认保留**；需要长期使用时勾选登录自启。之后关闭面板即可。
-
-应用内点击 **新手引导**，可以跟着真实按钮走一遍。DMG 中另附完整的新手使用教程。
+1. 打开 DMG，将 **CatCursor.app** 拖入 **Applications**，推出安装包后从应用程序打开。
+2. 保持默认 **完整全帧**（或一键切到 **稳定原生**），滑动调整尺寸（24 / 32 / 40 / 48 / 64 pt），点击 **启用猫猫指针**。
+3. 20 秒内移动点击确认手感后，点击 **保留使用**；右上角闪电图标可开关登录自启。关闭面板后猫猫留在菜单栏持续运行。
 
 ### 第一次被 macOS 拦住了？
 
-当前发行包采用本地 ad-hoc 签名，尚未经过 Apple 公证。确认从本仓库 Release 下载后，先尝试打开一次，再到 **系统设置 → 隐私与安全性 → 仍要打开**，按系统提示确认。旧系统可在“系统偏好设置 → 安全性与隐私”中查找。[Apple 操作说明](https://support.apple.com/en-au/guide/mac-help/mh40616/mac)
-
-<details>
-<summary>可选：使用终端处理此应用的下载隔离属性</summary>
-
-确认应用来源后，对安装到 Applications 的这一份执行：
-
-```sh
-xattr -d com.apple.quarantine "/Applications/CatCursor.app"
-```
-
-如果内部文件仍带有隔离属性，可对同一应用递归处理：
+发行包使用本地 ad-hoc 签名，未做 Apple 公证。确认从本仓库 Release 下载后，先尝试打开，再到 **系统设置 → 隐私与安全性 → 仍要打开**。也可以在终端对已拖入 Applications 的应用移除隔离属性：
 
 ```sh
 xattr -dr com.apple.quarantine "/Applications/CatCursor.app"
 ```
 
-装在其他位置时替换路径，也可以把应用拖入终端插入路径。提示没有该属性，说明无需删除。此操作不等于 Apple 公证，也不能修复损坏或恶意文件；不需要关闭系统完整性保护。
-
-</details>
-
-## 想换回去，随时可以
+## 随时暂停、恢复与卸载
 
 | 操作 | 结果 |
 | :-- | :-- |
-| 关闭设置窗口 | 收起面板，保持皮肤 |
-| 点击恢复，或按 **⌃⌥⌘R** | 恢复系统指针，停止自动替换 |
-| 在应用中按 **⌘Q** | 恢复并退出，保活不会重新启用皮肤 |
-| 取消登录自启 | 移除本应用的用户级自启服务 |
-| 再次试用并确认 | 保存并继续使用皮肤 |
+| 关闭主窗口 | 收起到菜单栏，猫猫继续生效 |
+| 暂停让位（主面板或菜单栏） | 临时切回系统原指针，不改动登录自启配置 |
+| 恢复原指针 / **⌃⌥⌘R** | 还原系统原指针并停止自动启用 |
+| **⌘Q** / 恢复并退出 | 恢复系统原指针并彻底退出 |
 
-卸载前，先取消登录自启，再恢复并退出，最后将应用移到废纸篓。
+卸载前，先关闭右上角登录自启图标，执行“恢复并退出”，再将应用拖入废纸篓。
 
-## 它怎么工作的？
+## 从源码构建与审计
 
-应用在透明、点击穿透的窗口中绘制皮肤，跟随鼠标位置，并隐藏当前连接的系统指针；工作进程与守护逻辑负责恢复。它会识别已支持的系统指针角色，固定模式则直接使用选定素材。17 种素材不代表每个应用中的所有自定义指针都能自动识别。
-
-程序使用 macOS 私有光标接口，系统更新可能影响效果。保活针对进程退出；连续启用失败会停止重试。登录自动使用发生在用户进入桌面后，不作用于开机登录界面。
-
-## 从源码构建
-
-需要 macOS 与 Apple Command Line Tools。应用运行和普通构建不依赖 Python 第三方库。
+需要 macOS 与 Apple Command Line Tools。构建与运行不依赖第三方 Python 库。
 
 ```sh
 git clone https://github.com/LCYLYM/CatCursor.git
@@ -107,17 +91,14 @@ cd CatCursor
 bash Scripts/build.sh
 bash Scripts/test.sh
 python3 Tools/package_variants.py
+python3 Tools/privacy_audit.py --app dist/CatCursor.app
 ```
 
-产物位于 `dist/`。重新转换素材或生成 README 预览时才需要 Pillow；预览脚本为 `Tools/render_previews.py`。真实鼠标测试会临时改变指针，运行前请阅读[测试说明](Docs/TESTING.md)。
-
-遇到问题可以[提交 Issue](https://github.com/LCYLYM/CatCursor/issues)，带上芯片、macOS 版本、应用版本和复现步骤；附图时只保留相关区域。
+产物位于 `dist/`。重新转换 V1.7 原始素材或生成预览图时才需要 Pillow（`Tools/convert_assets.py`、`Tools/build_smooth.py`、`Tools/render_previews.py`）。
 
 ## 作者与许可
 
 **鼠标原作：[happycatdogt](https://b23.tv/9GbiRGo)**<br>
-**改装by [生鱼安乐](https://github.com/LCYLYM)**
+**改装 by [生鱼安乐](https://github.com/LCYLYM)**
 
-谢谢原作者画出这些猫。这个项目做的是让 macOS 也能用上它们；鼠标形象与动画的版权属于原作者。
-
-新增程序代码使用 [MIT 许可](LICENSE-CODE.txt)。鼠标素材、衍生图像、图标与预览遵循[原作者说明](Originals/公主の话.txt)：免费学习交流，传播请声明作者。**代码的 MIT 许可不覆盖素材，不授予出售或重新授权素材的权利。** 完整说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+新增程序代码采用 [MIT 许可](LICENSE-CODE.txt)。指针素材、衍生图片、图标与预览遵循[原作者说明](Originals/公主の话.txt)：免费学习交流，传播请声明作者，不可商用。**代码 MIT 许可不覆盖素材版权。** 详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

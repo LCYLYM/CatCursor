@@ -38,7 +38,6 @@ static BOOL spawnGuardian(NSTask **taskOut,NSPipe **leaseOut){
 }
 int CCRunGuardian(pid_t parent){
     initializeAgent();
-    // This process may stop ONLY its verified, still-live parent worker, never an arbitrary PID.
     if(parent<=1||getppid()!=parent)return 64;
     char ppath[PROC_PIDPATHINFO_MAXSIZE]={0};int n=proc_pidpath(parent,ppath,sizeof(ppath));
     NSString*parentPath=n>0?[[NSString stringWithUTF8String:ppath] stringByResolvingSymlinksInPath]:@"";
@@ -58,7 +57,6 @@ int CCRunGuardian(pid_t parent){
         while(getppid()==parent&&CCNow()<deadline)usleep(100000);
         if(getppid()==parent)kill(parent,SIGKILL);
     }
-    // flock is held for the worker's entire lifetime. Never restore while it can still write.
     int lock=-1;NSError *error=nil;double deadline=CCNow()+8;
     while(CCNow()<deadline&&(lock=CCAcquireLock(&error))<0){if(error.code!=73)break;usleep(100000);}
     if(lock<0){CCLog(@"Guardian could not acquire recovery ownership; backup kept for next launch.");return 73;}
@@ -73,91 +71,165 @@ int CCRunRecovery(BOOL waitForWorker){
     CCNativeEngine*engine=[CCNativeEngine new];NSDictionary*result=[engine restore];emit(@"recovery",result);close(lock);
     return [result[@"ok"] boolValue]?0:1;
 }
-static int runWorker(BOOL useNative){
+static NSDictionary *restoreBoth(CCNativeEngine *native,CCSkinEngine *skin){
+    NSDictionary *sr=skin?[skin restore]:@{@"ok":@YES};
+    NSDictionary *nr=[native restore];
+    if(![nr[@"ok"] boolValue])return nr;
+    if(![sr[@"ok"] boolValue])return sr;
+    return @{@"ok":@YES,@"message":@"已恢复系统默认指针。"};
+}
+static int runWorker(BOOL nativeOnly){
     initializeAgent();signal(SIGTERM,requestStop);signal(SIGINT,requestStop);signal(SIGHUP,requestStop);
     NSError *error=nil;int lock=CCAcquireLock(&error);if(lock<0){emit(@"fatal",@{@"ok":@NO,@"message":error.localizedDescription});return 73;}
     NSTask*guardian=nil;NSPipe*lease=nil;
-    if(!spawnGuardian(&guardian,&lease)){emit(@"fatal",@{@"ok":@NO,@"message":@"独立恢复进程没有就绪，已拒绝启动指针写入。"});close(lock);return 1;}
+    if(!spawnGuardian(&guardian,&lease)){emit(@"fatal",@{@"ok":@NO,@"message":@"独立恢复进程未就绪，已拒绝启动。"});close(lock);return 1;}
     CCNativeEngine *native=[CCNativeEngine new];
-    NSDictionary*initial=[native restore];
-    CCSkinEngine *skin=useNative?nil:[CCSkinEngine new];
-    id engine=useNative?(id)native:(id)skin;
+    NSDictionary *initial=[native restore];
+    CCSkinEngine *skin=nativeOnly?nil:[CCSkinEngine new];
     if(skin){[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];[NSApp finishLaunching];}
     if(![initial[@"ok"] boolValue]){emit(@"fatal",initial);close(lock);[lease.fileHandleForWriting closeFile];return 1;}
-    NSDictionary*assets=CCValidateAssets();
+    NSDictionary *assets=CCValidateAssets();
     if(![assets[@"ok"] boolValue]){emit(@"fatal",@{@"ok":@NO,@"message":@"内置素材验证失败，未修改指针。",@"details":assets});close(lock);[lease.fileHandleForWriting closeFile];return 1;}
-    CCSession state;cc_session_init(&state,CCNow());
-    emit(@"ready",@{@"ok":@([engine available]),@"message":[engine available]?@"恢复保护与素材检查就绪；尚未替换系统指针。":[engine unavailableReason],@"assets":assets});
-    NSMutableData *buffer=[NSMutableData data];BOOL inputClosed=NO,finish=NO;double lastGuard=0;
+    CCSession state; cc_session_init(&state,CCNow());
+    BOOL readyOK=nativeOnly?native.available:(native.available||skin.available);
+    emit(@"ready",@{@"ok":@(readyOK),@"nativeAvailable":@(native.available),@"skinAvailable":@(skin!=nil),
+                    @"message":readyOK?@"就绪":[native unavailableReason],@"assets":assets});
+    NSMutableData *buffer=[NSMutableData data];
+    BOOL inputClosed=NO,finish=NO,usingNative=nativeOnly,nativePaused=NO;
+    NSString *pausedMode=nil; NSInteger pausedSize=32;
+    double lastGuard=0;
     while(!finish&&!stopRequested){
         @autoreleasepool {
             double now=CCNow();
             if(now-lastGuard>=1){
                 if(write(lease.fileHandleForWriting.fileDescriptor,"H",1)!=1){
-                    emit(@"fatal",@{@"ok":@NO,@"message":@"恢复保护进程连接中断，正在停止并还原。"});break;}
+                    emit(@"fatal",@{@"ok":@NO,@"message":@"恢复保护进程连接中断，正在停止并还原。"});break;
+                }
                 lastGuard=now;
             }
-            struct pollfd p={STDIN_FILENO,POLLIN|POLLHUP|POLLERR,0};int polled=poll(&p,1,skin.running?4:250);
-            if(skin){
-                NSEvent *event;while((event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES]))[NSApp sendEvent:event];
+            BOOL skinActiveNow=!usingNative&&skin&&skin.running&&!skin.paused&&!skin.yielding;
+            BOOL skinYieldingNow=!usingNative&&skin&&skin.running&&!skin.paused&&skin.yielding;
+            struct pollfd p={STDIN_FILENO,POLLIN|POLLHUP|POLLERR,0};
+            int polled=poll(&p,1,skinActiveNow?4:(skinYieldingNow?25:250));
+            if(skin&&!usingNative){
+                NSEvent *event; int drained=0;
+                // Bound per-tick event drain so high-frequency drag storms cannot starve GUI heartbeats.
+                while(drained++<32&&(event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES]))
+                    [NSApp sendEvent:event];
                 [skin tick];
-                if(!skin.running&&(state.phase==CC_TRIAL||state.phase==CC_ACTIVE)){state.phase=CC_FAILED;emit(@"error",@{@"ok":@NO,@"message":@"皮肤显示中断，已尝试恢复系统指针。"});}
+                if(!skin.running&&(state.phase==CC_TRIAL||state.phase==CC_ACTIVE)){
+                    state.phase=CC_FAILED; emit(@"error",@{@"ok":@NO,@"message":@"皮肤显示中断，已尝试恢复系统指针。"});
+                }
             }
             if(polled<0&&errno!=EINTR)inputClosed=YES;
             if(polled>0){
-                char incoming[4096];ssize_t length=read(STDIN_FILENO,incoming,sizeof(incoming));
+                char incoming[4096]; ssize_t length=read(STDIN_FILENO,incoming,sizeof(incoming));
                 if(length>0)[buffer appendBytes:incoming length:(NSUInteger)length];
                 else if(length==0||(length<0&&errno!=EINTR))inputClosed=YES;
             }
             if(buffer.length>65536){inputClosed=YES;CCLog(@"Oversized IPC message rejected.");}
-            // Apply timer/lease decisions BEFORE accepting confirmation, so a late click cannot
-            // silently cancel an already-expired trial.
             CCDecision decision=cc_session_tick(&state,CCNow(),inputClosed);
             if(decision!=CC_CONTINUE){
-                NSDictionary*r=[engine restore];state.phase=[r[@"ok"] boolValue]?CC_IDLE:CC_FAILED;
-                NSMutableDictionary*info=[r mutableCopy];info[@"reason"]=@(decision);emit(@"restored",info);
+                nativePaused=NO;
+                NSDictionary *r=restoreBoth(native,skin);
+                state.phase=[r[@"ok"] boolValue]?CC_IDLE:CC_FAILED;
+                NSMutableDictionary *info=[r mutableCopy]; info[@"reason"]=@(decision); emit(@"restored",info);
                 if(decision==CC_ROLLBACK_DISCONNECTED||decision==CC_ROLLBACK_HEARTBEAT)finish=YES;
             }
             if(inputClosed){finish=YES;continue;}
             while(!finish){
-                const void*nl=memchr(buffer.bytes,'\n',buffer.length);if(!nl)break;
+                const void *nl=memchr(buffer.bytes,'\n',buffer.length); if(!nl)break;
                 NSUInteger count=(const char*)nl-(const char*)buffer.bytes;
-                NSData*line=[buffer subdataWithRange:NSMakeRange(0,count)];[buffer replaceBytesInRange:NSMakeRange(0,count+1) withBytes:NULL length:0];
+                NSData *line=[buffer subdataWithRange:NSMakeRange(0,count)];
+                [buffer replaceBytesInRange:NSMakeRange(0,count+1) withBytes:NULL length:0];
                 id request=[NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
-                if(![request isKindOfClass:NSDictionary.class]||![request[@"cmd"] isKindOfClass:NSString.class]){emit(@"error",@{@"ok":@NO,@"message":@"命令格式非法。"});continue;}
-                NSString*cmd=request[@"cmd"];now=CCNow();
-                if([cmd isEqualToString:@"select-role"]&&skin){BOOL ok=[request[@"role"] isKindOfClass:NSString.class]&&[skin selectRole:request[@"role"]];emit(@"selection",@{@"ok":@(ok)});continue;}
-                if([cmd isEqualToString:@"status"]&&skin){emit(@"status",[skin status]);continue;}
+                if(![request isKindOfClass:NSDictionary.class]||![request[@"cmd"] isKindOfClass:NSString.class]){
+                    emit(@"error",@{@"ok":@NO,@"message":@"命令格式非法。"});continue;
+                }
+                NSString *cmd=request[@"cmd"]; now=CCNow();
                 if([cmd isEqualToString:@"ping"]){state.ui_heartbeat=now;continue;}
+                if([cmd isEqualToString:@"select-role"]&&skin&&!usingNative){
+                    BOOL ok=[request[@"role"] isKindOfClass:NSString.class]&&[skin selectRole:request[@"role"]];
+                    emit(@"selection",@{@"ok":@(ok)});continue;
+                }
+                if([cmd isEqualToString:@"status"]){
+                    NSMutableDictionary *st=[(usingNative?[native status]:[skin status]) mutableCopy];
+                    if(usingNative)st[@"paused"]=@(nativePaused);
+                    emit(@"status",st);continue;
+                }
+                if([cmd isEqualToString:@"pause"]||[cmd isEqualToString:@"resume"]){
+                    BOOL wantPause=[cmd isEqualToString:@"pause"];
+                    if(state.phase!=CC_ACTIVE&&state.phase!=CC_TRIAL){emit(@"paused",@{@"ok":@YES,@"paused":@NO});continue;}
+                    if(usingNative){
+                        if(wantPause&&!nativePaused){
+                            pausedMode=native.status[@"mode"]; pausedSize=[native.status[@"pointSize"] integerValue]?:32;
+                            NSDictionary *r=[native restore]; nativePaused=[r[@"ok"] boolValue];
+                            emit(@"paused",@{@"ok":r[@"ok"],@"paused":@(nativePaused),@"backend":@"native",@"message":nativePaused?@"已临时暂停，恢复原指针":(r[@"message"]?:@"暂停失败")});
+                        }else if(!wantPause&&nativePaused){
+                            NSDictionary *r=[native applyMode:pausedMode?:@"smooth" pointSize:pausedSize];
+                            nativePaused=![r[@"ok"] boolValue];
+                            emit(@"paused",@{@"ok":r[@"ok"],@"paused":@(nativePaused),@"backend":@"native",@"message":!nativePaused?@"已恢复猫猫指针":(r[@"message"]?:@"恢复失败")});
+                        }else emit(@"paused",@{@"ok":@YES,@"paused":@(nativePaused),@"backend":@"native"});
+                    }else if(skin){
+                        NSDictionary *r=[skin applyPaused:wantPause];
+                        emit(@"paused",@{@"ok":r[@"ok"],@"paused":r[@"paused"],@"backend":@"screen-skin",@"message":wantPause?@"已临时暂停，恢复原指针":@"已恢复猫猫指针"});
+                    }
+                    continue;
+                }
+                if([cmd isEqualToString:@"reapply"]){
+                    if(usingNative&&state.phase==CC_ACTIVE&&!nativePaused){emit(@"reapplied",[native reapplyIfNeeded]);}
+                    else emit(@"reapplied",@{@"ok":@YES,@"reapplied":@NO});
+                    continue;
+                }
                 if([cmd isEqualToString:@"activate"]){
-                    state.phase=CC_RECOVERING;NSDictionary*r=[engine restore];
+                    state.phase=CC_RECOVERING; nativePaused=NO;
+                    NSDictionary *r=restoreBoth(native,skin);
                     if(![r[@"ok"] boolValue]){state.phase=CC_FAILED;emit(@"error",r);continue;}
                     state.phase=CC_IDLE;
-                    if(![request[@"mode"] isKindOfClass:NSString.class]||![request[@"size"] isKindOfClass:NSNumber.class]){emit(@"error",@{@"ok":@NO,@"message":@"缺少有效模式与尺寸。"});continue;}
-                    r=[engine applyMode:request[@"mode"] pointSize:[request[@"size"] integerValue]];
-                    if([r[@"ok"] boolValue]&&skin&&request[@"role"]){
-                        if(![request[@"role"] isKindOfClass:NSString.class]||![skin selectRole:request[@"role"]]){[skin restore];r=@{@"ok":@NO,@"message":@"皮肤角色非法，已恢复。"};}
+                    if(![request[@"mode"] isKindOfClass:NSString.class]||![request[@"size"] isKindOfClass:NSNumber.class]){
+                        emit(@"error",@{@"ok":@NO,@"message":@"缺少有效模式与尺寸。"});continue;
+                    }
+                    NSString *reqBackend=[request[@"backend"] isKindOfClass:NSString.class]?request[@"backend"]:nil;
+                    BOOL wantNative=nativeOnly||[reqBackend isEqual:@"native"];
+                    if(!nativeOnly&&[reqBackend isEqual:@"skin"])wantNative=NO;
+                    usingNative=wantNative;
+                    if(wantNative){
+                        r=[native applyMode:request[@"mode"] pointSize:[request[@"size"] integerValue]];
+                    }else{
+                        r=[skin applyMode:request[@"mode"] pointSize:[request[@"size"] integerValue]];
+                        if([r[@"ok"] boolValue]&&request[@"role"]){
+                            if(![request[@"role"] isKindOfClass:NSString.class]||![skin selectRole:request[@"role"]]){
+                                [skin restore]; r=@{@"ok":@NO,@"message":@"皮肤角色非法，已恢复。"};
+                            }
+                        }
                     }
                     if([r[@"ok"] boolValue]){
-                        cc_session_begin(&state,CCNow());NSMutableDictionary*out=[r mutableCopy];out[@"deadline"]=@(state.trial_deadline);emit(@"trial",out);
-                    }else{NSError *readError=nil;NSDictionary *pending=CCReadJournal(&readError);state.phase=(pending||readError)?CC_FAILED:CC_IDLE;emit(@"error",r);}
+                        cc_session_begin(&state,CCNow());
+                        NSMutableDictionary *out=[r mutableCopy]; out[@"deadline"]=@(state.trial_deadline);
+                        emit(@"trial",out);
+                    }else{
+                        NSError *readError=nil; NSDictionary *pending=CCReadJournal(&readError);
+                        state.phase=(pending||readError)?CC_FAILED:CC_IDLE;
+                        emit(@"error",r);
+                    }
                 }else if([cmd isEqualToString:@"confirm"]){
-                    if(cc_session_confirm(&state,now))emit(@"active",@{@"ok":@YES,@"message":@"正在使用猫猫指针；退出、关闭窗口或点击恢复即可还原。"});
-                    else emit(@"error",@{@"ok":@NO,@"message":@"试用已经结束，未保留主题。请重新试用。"});
+                    if(cc_session_confirm(&state,now))
+                        emit(@"active",@{@"ok":@YES,@"backend":usingNative?@"native":@"screen-skin",@"message":@"猫猫指针已启用"});
+                    else emit(@"error",@{@"ok":@NO,@"message":@"试用已超时，未保留；请重新启用。"});
                 }else if([cmd isEqualToString:@"restore"]||[cmd isEqualToString:@"stop"]){
-                    state.phase=CC_RECOVERING;NSDictionary*r=[engine restore];state.phase=[r[@"ok"] boolValue]?CC_IDLE:CC_FAILED;
+                    state.phase=CC_RECOVERING; nativePaused=NO;
+                    NSDictionary *r=restoreBoth(native,skin);
+                    state.phase=[r[@"ok"] boolValue]?CC_IDLE:CC_FAILED;
                     if([cmd isEqualToString:@"stop"]&&[r[@"ok"] boolValue]){emit(@"stopped",r);finish=YES;}
                     else emit(@"restored",r);
-                }else emit(@"error",@{@"ok":@NO,@"message":@"未知命令；没有执行。"});
+                }else emit(@"error",@{@"ok":@NO,@"message":@"未知命令。"});
             }
         }
     }
-    // Covers EOF, SIGTERM and a broken guardian lease, including CC_FAILED states.
-    NSDictionary*final=[engine restore];
+    NSDictionary *final=restoreBoth(native,skin);
     if(![final[@"ok"] boolValue])emit(@"fatal",final);
-    close(lock);[lease.fileHandleForWriting closeFile];
+    close(lock); [lease.fileHandleForWriting closeFile];
     return [final[@"ok"] boolValue]?0:1;
 }
-
 int CCRunWorker(void){return runWorker(NO);}
 int CCRunNativeWorker(void){return runWorker(YES);}

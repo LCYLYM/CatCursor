@@ -1,14 +1,10 @@
 {
-  "Originals/Linux-V1.5-original.zip": {
-    "bytes": 12958798,
-    "sha256": "5e93e1aec17f97e4c23f7efec1feb16f06429e1e946d44375a3bb16563828010"
-  },
-  "Originals/Windows-V1.5-original.zip": {
-    "bytes": 1560327,
-    "sha256": "0982f76ec5c110f806c0344926419d7f9e0c603c7ed20e2c96639e79170e42f3"
+  "Originals/Windows-V1.7-original.zip": {
+    "bytes": 2275281,
+    "sha256": "e727fbe22493b9ff38df17010d0ae98e60329d93ebaf21a3e9d4c428c6fa68c5"
   },
   "Originals/公主の话.txt": {
-    "bytes": 841,
-    "sha256": "85536e106eecb913ee5af09eacec23185166fb14c88e968243face8011783bfd"
+    "bytes": 772,
+    "sha256": "1e8d74807c92f5b254b27e9e788dcd06f7a8839c76356bff020aae8d320452dc"
   }
 }

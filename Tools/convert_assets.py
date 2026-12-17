@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image
 
 ROLE_TABLE = [
- ('normal','普通选择','Normal.ani',[0],['Arrow','ArrowS']),
+ ('normal','普通选择','Normal.ani',[0],['Arrow','ArrowS','ArrowCtx']),
  ('help','帮助选择','Help.cur',[40],['Help']),
  ('working','后台运行','Working.ani',[4],[]),
  ('busy','忙碌等待','Busy.ani',[],['Wait']),
@@ -20,11 +20,11 @@ ROLE_TABLE = [
  ('unavailable','不可用','Unavailable.cur',[3],['NotAllowed']),
  ('vertical','垂直调整大小','Vertical.ani',[21,22,23,31,32,36],['ResizeUpDown']),
  ('horizontal','水平调整大小','Horizontal.ani',[17,18,19,27,28,38],['ResizeLeftRight']),
- ('diagonal1','西北—东南调整','Diagonal1.cur',[33,34,35],[]),
- ('diagonal2','东北—西南调整','Diagonal2.cur',[29,30,37],[]),
+ ('diagonal1','西北—东南调整','Diagonal1.ani',[33,34,35],[]),
+ ('diagonal2','东北—西南调整','Diagonal2.ani',[29,30,37],[]),
  ('move','移动','Move.cur',[39],['Move']),
  ('alternate','备用选择','Alternate.cur',[],[]),
- ('link','链接选择','Link.ani',[13],['PointingHand']),
+ ('link','链接选择','Link.ani',[2,13],['PointingHand']),
  ('person','人员选择','Person.cur',[],[]),
  ('pin','位置选择','Pin.cur',[],[]),
 ]
@@ -162,11 +162,11 @@ def convert(source: Path, output: Path):
             role['originalSheet']={'file':f'original/{rid}.png','sha256':hashlib.sha256(dest.read_bytes()).hexdigest()}
             roles.append(role)
             print(f'{name}: {len(frames)} frames; source {frames[0].size}; hotspot {hot}; mapped {len(role["macIdentifiers"])} slots',flush=True)
-    manifest={'schemaVersion':1,'themeVersion':'1.5','appAssetVersion':'1.0.0',
-              'title':'普通的鼠标指针 V1.5（修复版）','creator':'HappyCadogt',
+    manifest={'schemaVersion':1,'themeVersion':'1.7','appAssetVersion':'2.1.0',
+              'title':'普通的鼠标指针 V1.7','creator':'HappyCadogt',
               'licenseNotice':'原作者免费发布；免费学习交流，传播请声明作者。未经原作者许可请勿出售素材或宣称拥有素材版权。',
-              'sourceOfArtwork':'Windows archive supplied by the user; Linux archive is retained unmodified for reference.',
-              'animationNote':'兼容动画最多 24 帧，保持原循环时长；完整动画为实验模式，不宣称所有 macOS 原生后端支持超过 24 帧。',
+              'sourceOfArtwork':'Windows V1.7 archive supplied by the original creator.',
+              'animationNote':'原生模式受 macOS 24 帧限制，默认采用运动优化清晰 24 帧；皮肤模式完整保留 1,128 帧原速 30 fps 动画。',
               'roles':roles}
     (output/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     return manifest

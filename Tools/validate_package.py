@@ -36,7 +36,7 @@ def audit(root: Path):
     theme=root/'Resources/Theme';m=json.loads((theme/'manifest.json').read_text(encoding='utf-8'))
     check(m['schemaVersion']==1,'manifest schema');check(len(m['roles'])==17,'17 roles')
     check(m['creator']=='HappyCadogt','author retained')
-    with zipfile.ZipFile(root/'Originals/Windows-V1.5-original.zip') as archive:
+    with zipfile.ZipFile(root/'Originals/Windows-V1.7-original.zip') as archive:
         check(archive.testzip() is None,'Windows archive CRC')
         for r in m['roles']:
             check(hashlib.sha256(archive.read(r['source'])).hexdigest()==r['sourceSHA256'],r['id']+' source hash')
@@ -51,7 +51,8 @@ def audit(root: Path):
                 indices=v['sourceFrameIndices'];check(len(indices)==limit and all(0<=i<n for i in indices),r['id']+' sample bounds')
                 check(indices==sorted(indices) and indices[0]==0,r['id']+' sample sequence')
                 if mode=='full':check(indices==list(range(n)),r['id']+' full frame fidelity')
-                if mode!='static' and n>1:check(abs(v['frames']*v['secondsPerFrame']-n*r['sourceFrameSeconds'])<1e-8,r['id']+' loop duration')
+                if mode in ('compatible','full') and n>1:check(abs(v['frames']*v['secondsPerFrame']-n*r['sourceFrameSeconds'])<1e-8,r['id']+' loop duration')
+                if mode=='smooth' and n>1:check(0.03<=v['secondsPerFrame']<=0.5,r['id']+' smooth timing range')
                 for size in (24,32,48,64,96):
                     info=v['sheets'][str(size)];file=theme/info['file']
                     check(file.resolve().is_relative_to(theme.resolve()),'asset path outside theme')
@@ -62,9 +63,9 @@ def audit(root: Path):
             check(hashlib.sha256(file.read_bytes()).hexdigest()==original['sha256'],r['id']+' original sheet hash')
             check(png_info(file)==(r['sourceWidth'],r['sourceHeight']*n),r['id']+' original dimensions')
             checked_files.add(original['file'])
-    check(frames==830,'830 original frames');check(len(checked_files)==357,'357 PNG sheets');check(len(slots)==39,'39 candidate native slots')
+    check(frames==1128,'1128 original frames');check(len(checked_files)==357,'357 PNG sheets');check(len(slots)==41,'41 candidate native slots')
     check(checked_files=={str(p.relative_to(theme)) for p in theme.rglob('*.png')},'no missing / stray PNG sheets')
-    with zipfile.ZipFile(root/'Originals/Linux-V1.5-original.zip') as archive:check(archive.testzip() is None,'Linux archive CRC')
+    check((root/'Originals/公主の话.txt').is_file(),'author notice present')
     plist=plistlib.loads((root/'Resources/Info.plist').read_bytes());check(plist['CFBundleIdentifier']=='org.local.CatCursorSafe','bundle identifier')
     for name in ['Sources/main.m', 'Sources/CCApp.m', 'Sources/CCNativeEngine.m', 'Sources/CCSkinEngine.m', 'Sources/CCSkinEngine.h', 'Sources/CCTestWindow.m', 'Sources/CCStorage.m', 'Sources/CCWorker.m', 'Sources/CCSafety.c', 'Tests/test_safety.c', 'Tests/test_converter.py', 'Tests/test_skin_live.py', 'Tests/cursor_surface_probe.m', 'Scripts/build.sh', 'Scripts/common.sh', 'Scripts/test.sh', 'Scripts/package-dmg.sh', 'CatCursor.xcodeproj/project.pbxproj', 'CatCursor.xcodeproj/xcshareddata/xcschemes/CatCursor.xcscheme', 'Resources/帮助.html', 'Resources/AppIcon.icns', 'README_先看这里.md', 'Docs/TESTING.md', 'THIRD_PARTY_NOTICES.md', 'LICENSE-CODE.txt']:
         check((root/name).is_file(),'required file missing: '+name)

@@ -59,14 +59,14 @@ class CursorTests(unittest.TestCase):
     def test_uniform_sampling_retains_timing_distribution(self):
         self.assertEqual(convert.uniform_indices([1,1,2],4),[0,1,2,2])
     def test_every_original_pixel_and_hotspot(self):
-        # All 830 source frames are compared byte-for-byte with the lossless sheets.
+        # All 1128 V1.7 source frames are compared byte-for-byte with the lossless sheets.
         m=json.loads((ROOT/'Resources/Theme/manifest.json').read_text());count=0
-        with zipfile.ZipFile(ROOT/'Originals/Windows-V1.5-original.zip') as z:
+        with zipfile.ZipFile(ROOT/'Originals/Windows-V1.7-original.zip') as z:
             for r in m['roles']:
                 frames,hot,delays=convert.read_cursor(z.read(r['source']));self.assertEqual(list(hot),r['sourceHotspot'])
                 sheet=Image.open(ROOT/'Resources/Theme'/r['originalSheet']['file']).convert('RGBA')
                 for i,frame in enumerate(frames):
                     self.assertEqual(sheet.crop((0,i*frame.height,frame.width,(i+1)*frame.height)).tobytes(),frame.tobytes());count+=1
-        self.assertEqual(count,830)
+        self.assertEqual(count,1128)
 
 if __name__=='__main__':unittest.main(verbosity=2)
