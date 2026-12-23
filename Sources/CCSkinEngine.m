@@ -249,7 +249,8 @@ static BOOL isScreenshotApp(NSRunningApplication *a){
     self.panel.title=@"CatCursorSkin";
     self.panel.opaque=NO; self.panel.backgroundColor=NSColor.clearColor; self.panel.hasShadow=NO;
     self.panel.ignoresMouseEvents=YES;
-    self.panel.level=CGWindowLevelForKey(kCGCursorWindowLevelKey);
+    // Use the highest public level, leaving WindowServer-reserved levels alone.
+    self.panel.level=CGWindowLevelForKey(kCGMaximumWindowLevelKey);
     self.panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
     self.panel.hidesOnDeactivate=NO; self.panel.canHide=NO; self.panel.releasedWhenClosed=NO;
     self.view=[[CCSkinView alloc]initWithFrame:NSMakeRect(0,0,pointSize,pointSize)]; self.panel.contentView=self.view;
@@ -303,7 +304,7 @@ static BOOL isScreenshotApp(NSRunningApplication *a){
     if(self.needsBackgroundRefresh){
         self.needsBackgroundRefresh=NO;
         backgroundCursor(YES);
-        if(self.panel)self.panel.level=CGWindowLevelForKey(kCGCursorWindowLevelKey);
+        if(self.panel)self.panel.level=CGWindowLevelForKey(kCGMaximumWindowLevelKey);
     }
 
     // Silent background probe after a persistent override (e.g. sitting over Dock): test hiding

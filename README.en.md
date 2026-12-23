@@ -41,6 +41,8 @@ CatCursor 2.1 brings [happycatdogt](https://b23.tv/9GbiRGo)'s **V1.7** cursor pa
 | **Full-Frame Skin (default)** | Full 30 fps (all 1,128 frames), single-cat pinning, automatic yield on secure input or screenshots | Full original animation fidelity or pinning a single favorite cat |
 | **Stable Native** | Hardware cursor plane (29 slots), zero overlay, near-zero idle CPU, motion-aware 24-frame optimization, display/wake self-healing | Remote control apps, strict screenshot tools, zero-overlay stability |
 
+The skin overlay uses the highest public macOS window level. Permission prompts such as Automation requests may still cover the cat or show the system pointer. Use the system pointer to respond.
+
 ## Download
 
 | Your Mac | Package | Minimum Build Target |
