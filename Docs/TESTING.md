@@ -1,4 +1,4 @@
-# Testing · 验证范围（2.1.0）
+# Testing · 验证范围（2.1.1）
 
 ## 自动化与本机验证命令
 
@@ -36,3 +36,31 @@ python3 Tests/test_skin_live.py --allow-cursor-changes --section recovery
 | 截图 / 多屏拖拽 / UU 远程等真实第三方软件交互 | 需在实际桌面与远控客户端中人工验收 |
 | Intel 真机与旧 macOS 版本 | 仅具备构建目标（Intel 10.15 / Apple Silicon 11.0），待对应设备实测 |
 | 完整重启登录 / 物理休眠唤醒 | 需在目标设备上实测生命周期恢复 |
+
+### 2.1.1 弹窗与远控回归
+
+先运行 `bash Scripts/build.sh`，再在项目根目录构建测试程序。默认只跑筛选测试。最后一条需要先退出 CatCursor，在本机桌面短暂切换光标并显示一个不接收鼠标的测试窗。
+
+```sh
+probe=build/ControlProbe.app/Contents
+mkdir -p "$probe/MacOS"
+test -e "$probe/Resources" || ln -s "$PWD/Resources" "$probe/Resources"
+clang -fobjc-arc -O1 -I Sources -Wall -Wextra Tests/test_control_yield.m \
+  build/"$(uname -m)"/CCSkinEngine.o build/"$(uname -m)"/CCStorage.o \
+  -framework Cocoa -framework IOKit -framework QuartzCore -framework Carbon \
+  -framework ImageIO -framework Security -framework ApplicationServices -lproc \
+  -o "$probe/MacOS/ControlProbe"
+"$probe/MacOS/ControlProbe"
+"$probe/MacOS/ControlProbe" --allow-cursor-changes
+```
+
+交叉切换检查需要前文的 `build/cursor_surface_probe`。在同一个工作进程中连续两次执行全帧、暂停、继续、稳定原生、恢复。每次切换后由独立进程查旧窗口编号，核对原生槽位及恢复前后的像素与几何信息。检查在工作进程退出前完成，防止退出时的自动清理掩盖残影。
+
+```sh
+python3 Tests/test_backend_switch.py --allow-cursor-changes
+python3 Tests/test_skin_performance.py --allow-cursor-changes
+```
+
+性能检查报告的是工作进程的单核占用和应用生成的帧数。它不能代替移动时的屏幕跟随延迟测量。
+
+测试在真实 WindowServer 上用降低测试面板层级的方式制造完全遮挡，UU 活动和 Skydive 来源均由夹具传入。还需分别使用电脑和手机通过 UU 连接同一台 Mac，检查移动、点击、拖动和断开恢复。再在 UU 连接期间让 Skydive 执行鼠标操作，分别结束两方，核对菜单栏让位提示和手动暂停状态。测试窗无法代替受保护的系统授权框。

@@ -10,6 +10,35 @@
 	<string>56</string>
 	<key>objects</key>
 	<dict>
+		<key>CC1200000000000000000003</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.c.h</string>
+			<key>path</key>
+			<string>CCRemoteActivity.h</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>CC1200000000000000000004</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.c.objc</string>
+			<key>path</key>
+			<string>CCRemoteActivity.m</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>CC1200000000000000000005</key>
+		<dict>
+			<key>fileRef</key>
+			<string>CC1200000000000000000004</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
 		<key>022E7DAAEE3927E1CF1D07A8</key>
 		<dict>
 			<key>isa</key>
@@ -105,6 +134,8 @@
 				<string>11.0</string>
 				<key>ONLY_ACTIVE_ARCH</key>
 				<string>NO</string>
+				<key>OTHER_LDFLAGS</key>
+				<string>$(inherited) -framework IOKit</string>
 				<key>SDKROOT</key>
 				<string>macosx</string>
 			</dict>
@@ -378,6 +409,8 @@
 				<string>3EC80809E36B94FCFEEDDE59</string>
 				<string>F6E385A292F7BB77733004EA</string>
 				<string>CC1200000000000000000001</string>
+				<string>CC1200000000000000000003</string>
+				<string>CC1200000000000000000004</string>
 			</array>
 			<key>isa</key>
 			<string>PBXGroup</string>
@@ -498,6 +531,7 @@
 				<string>9F1B5E2016427037C5535277</string>
 				<string>48A421D338D225E9EA0B8D8C</string>
 				<string>CC1200000000000000000002</string>
+				<string>CC1200000000000000000005</string>
 			</array>
 			<key>isa</key>
 			<string>PBXSourcesBuildPhase</string>
@@ -602,6 +636,8 @@
 				<string>11.0</string>
 				<key>ONLY_ACTIVE_ARCH</key>
 				<string>NO</string>
+				<key>OTHER_LDFLAGS</key>
+				<string>$(inherited) -framework IOKit</string>
 				<key>SDKROOT</key>
 				<string>macosx</string>
 			</dict>

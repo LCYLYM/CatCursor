@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 2.1.0" src="https://img.shields.io/badge/version-2.1.0-61733c?style=flat-square">
+  <img alt="Source 2.1.1" src="https://img.shields.io/badge/source-2.1.1-61733c?style=flat-square">
   <img alt="macOS" src="https://img.shields.io/badge/platform-macOS-34382e?style=flat-square">
   <a href="LICENSE-CODE.txt"><img alt="Code license MIT" src="https://img.shields.io/badge/code-MIT-61733c?style=flat-square"></a>
 </p>
@@ -41,9 +41,15 @@ CatCursor 2.1 brings [happycatdogt](https://b23.tv/9GbiRGo)'s **V1.7** cursor pa
 | **Full-Frame Skin (default)** | Full 30 fps (all 1,128 frames), single-cat pinning, automatic yield on secure input or screenshots | Full original animation fidelity or pinning a single favorite cat |
 | **Stable Native** | Hardware cursor plane (29 slots), zero overlay, near-zero idle CPU, motion-aware 24-frame optimization, display/wake self-healing | Remote control apps, strict screenshot tools, zero-overlay stability |
 
-The skin overlay uses the highest public macOS window level. Permission prompts such as Automation requests may still cover the cat or show the system pointer. Use the system pointer to respond.
+**Source version 2.1.1** checks that the old overlay has left the onscreen window list before enabling Stable Native. This fixes a stale second cat after a mode switch. Full-Frame checks less often at rest, and the preview timer stops when the panel is hidden.
+
+Full-Frame retries ordering when macOS reports complete occlusion. If the cat remains covered, the system pointer takes over until the overlay is visible again. Protected dialogs may display the system arrow.
+
+Full-Frame also yields while UU Remote’s server holds a display wake assertion or for about three seconds after a global mouse event attributed to Skydive. This may affect both desktop and mobile sessions. Both signals must clear before automatic resumption. Manual pause stays in effect. If detection misses a session, use ⌃⌥⌘R to restore the system pointer or choose Stable Native.
 
 ## Download
+
+The packages below are for version 2.1.0. Build from source for the 2.1.1 fixes.
 
 | Your Mac | Package | Minimum Build Target |
 | :-- | :-- | :-- |

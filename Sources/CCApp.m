@@ -96,10 +96,36 @@ static NSTextField *makeLabel(NSString *text, CGFloat size, NSFontWeight weight,
     self=[super initWithFrame:rect]; if(!self)return nil;
     self.wantsLayer=YES; self.layer.cornerRadius=16; self.layer.masksToBounds=YES;
     self.started=CCNow(); self.animationFrame=0;
+    NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
+    for(NSString *name in @[NSApplicationDidBecomeActiveNotification,NSApplicationDidResignActiveNotification,
+                            NSApplicationDidHideNotification,NSApplicationDidUnhideNotification,
+                            NSWindowDidChangeOcclusionStateNotification])
+        [nc addObserver:self selector:@selector(previewVisibilityChanged:) name:name object:nil];
+    return self;
+}
+- (void)viewDidMoveToWindow{
+    [super viewDidMoveToWindow];
+    [self updatePreviewTimer];
+}
+- (void)setPaused:(BOOL)paused{
+    _paused=paused;
+    [self updatePreviewTimer];
+}
+- (void)previewVisibilityChanged:(NSNotification *)note{
+    if(note.object==NSApp||note.object==self.window)[self updatePreviewTimer];
+}
+- (void)updatePreviewTimer{
+    BOOL visible=self.window.isVisible&&(self.window.occlusionState&NSWindowOcclusionStateVisible)
+        &&NSApp.isActive&&!NSApp.isHidden&&!self.window.isMiniaturized;
+    if(self.paused||!visible||([self.variant[@"frames"] integerValue]<=1&&!self.hasClick)){
+        [self.timer invalidate];self.timer=nil;
+        return;
+    }
+    if(self.timer)return;
     __weak CCStageView *weakSelf=self;
     self.timer=[NSTimer timerWithTimeInterval:1.0/30.0 repeats:YES block:^(NSTimer *t){
         (void)t; CCStageView *s=weakSelf;
-        if(!s||s.paused||!NSApp.isActive||NSApp.isHidden||s.window.isMiniaturized||!(s.window.occlusionState&NSWindowOcclusionStateVisible))return;
+        if(!s)return;
         BOOL redraw=NO;
         NSInteger n=[s.variant[@"frames"] integerValue]; double d=[s.variant[@"secondsPerFrame"] doubleValue];
         if(n>1&&d>0){
@@ -107,20 +133,24 @@ static NSTextField *makeLabel(NSString *text, CGFloat size, NSFontWeight weight,
             if(idx!=s.animationFrame){s.animationFrame=idx;redraw=YES;}
         }
         if(s.hasClick){
-            if(CCNow()-s.clickTime>0.45)s.hasClick=NO;
+            if(CCNow()-s.clickTime>0.45){s.hasClick=NO;[s updatePreviewTimer];}
             redraw=YES;
         }
         if(redraw)s.needsDisplay=YES;
     }];
     [NSRunLoop.mainRunLoop addTimer:self.timer forMode:NSRunLoopCommonModes];
-    return self;
 }
-- (void)dealloc{[self.timer invalidate];}
+- (void)dealloc{[NSNotificationCenter.defaultCenter removeObserver:self];[self.timer invalidate];}
 - (void)loadRole:(NSDictionary *)role mode:(NSString *)mode pointSize:(NSInteger)size{
-    self.role=role; self.variant=role[@"variants"][mode]; self.pointSize=size; self.pixels=96;
+    NSDictionary *variant=role[@"variants"][mode];
+    BOOL reuse=self.sheet&&self.variant==variant;
+    self.role=role; self.variant=variant; self.pointSize=size; self.pixels=96;
     self.started=CCNow(); self.animationFrame=0;
-    CGImageRef decoded=CCLoadVariantStrip(role,mode,(size_t)self.pixels,NULL);
-    self.sheet=decoded?CFBridgingRelease(decoded):nil;
+    if(!reuse){
+        CGImageRef decoded=CCLoadVariantStrip(role,mode,(size_t)self.pixels,NULL);
+        self.sheet=decoded?CFBridgingRelease(decoded):nil;
+    }
+    [self updatePreviewTimer];
     self.needsDisplay=YES;
     [self.window invalidateCursorRectsForView:self];
 }
@@ -135,6 +165,7 @@ static NSTextField *makeLabel(NSString *text, CGFloat size, NSFontWeight weight,
 - (void)mouseDown:(NSEvent *)event{
     self.clickPoint=[self convertPoint:event.locationInWindow fromView:nil];
     self.hasClick=YES; self.clickTime=CCNow(); self.needsDisplay=YES;
+    [self updatePreviewTimer];
 }
 - (void)drawRect:(NSRect)dirty{
     (void)dirty;
@@ -200,7 +231,7 @@ static NSTextField *makeLabel(NSString *text, CGFloat size, NSFontWeight weight,
 @property(nonatomic,strong) NSTimer *heartbeat;
 @property(nonatomic,strong) NSArray *roles;
 @property(nonatomic,strong) NSDictionary *lastEvent,*confirmedSettings;
-@property(nonatomic,copy) NSString *runningBackend,*runningMode,*nativeVariant;
+@property(nonatomic,copy) NSString *runningBackend,*runningMode,*nativeVariant,*remoteReason;
 @property(nonatomic) NSInteger selectedRoleIndex,runningSize;
 @property(nonatomic) BOOL ready,busy,active,trial,paused,closing,autoConfirm,suspended,systemEnding,fixedRole,staticDebug;
 @property(nonatomic) double nextRetry,trialDeadline;
@@ -262,7 +293,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     __weak CCAppController *weakSelf=self;
     self.heartbeat=[NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t){
         (void)t; CCAppController *s=weakSelf; if(!s)return;
-        if(s.worker.isRunning)[s send:@{@"cmd":@"ping"}];
+        if(s.worker.isRunning)[s send:@{@"cmd":@"ping",@"reportRemote":@YES}];
         if(!s.closing&&!s.suspended&&!s.paused&&[s.confirmedSettings[@"enabled"] boolValue]&&
            CCNow()>=s.nextRetry&&!s.busy&&!s.active&&!s.trial&&s.retryCount<3){
             s.nextRetry=CCNow()+10; s.retryCount++;
@@ -648,10 +679,12 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.primaryButton.imagePosition=NSImageLeft;
     self.secondaryButton.imagePosition=NSImageLeft;
 
-    self.statusItem.button.image=menuBarCatIcon(self.active||self.trial,self.paused);
+    BOOL remote=self.remoteReason.length&&[self.runningBackend isEqual:@"skin"]&&!self.paused;
+    self.statusItem.button.image=menuBarCatIcon(self.active||self.trial,self.paused||remote);
     NSString *modeText=[self.runningBackend isEqual:@"skin"]?@"完整全帧":@"稳定原生";
     if(self.active){
         self.menuStatusItem.title=self.paused?[NSString stringWithFormat:@"%@ · 已暂停",modeText]:[NSString stringWithFormat:@"%@ · %ld pt 运行中",modeText,(long)self.runningSize];
+        if(remote)self.menuStatusItem.title=[self.remoteReason isEqual:@"skydive"]?@"完整全帧 · 正在为 Skydive 让位":@"完整全帧 · 正在为 UU 远程让位";
         self.menuPauseItem.hidden=NO;
         self.menuPauseItem.title=self.paused?@"继续猫猫指针":@"暂停让位（截图/远程）";
     }else if(self.trial){
@@ -717,7 +750,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     (void)sender; if(self.worker.isRunning)return;
     self.outputPipe.fileHandleForReading.readabilityHandler=nil;
     [self.inputPipe.fileHandleForWriting closeFile]; [self.outputPipe.fileHandleForReading closeFile];
-    self.ready=NO; self.busy=YES; self.trial=NO; self.active=NO; self.paused=NO;
+    self.remoteReason=nil; self.ready=NO; self.busy=YES; self.trial=NO; self.active=NO; self.paused=NO;
     self.readBuffer=[NSMutableData data];
     self.worker=[NSTask new]; self.inputPipe=[NSPipe pipe]; self.outputPipe=[NSPipe pipe];
     self.worker.executableURL=NSBundle.mainBundle.executableURL; self.worker.arguments=@[@"--worker"];
@@ -760,6 +793,11 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
 }
 - (void)event:(NSDictionary *)m{
     NSString *event=m[@"event"];
+    if([event isEqual:@"remote"]){
+        self.remoteReason=m[@"reason"];
+        [self updateControls];
+        return;
+    }
     if([event isEqual:@"selection"]||[event isEqual:@"reapplied"])return;
     self.lastEvent=m; BOOL ok=[m[@"ok"] boolValue]; self.busy=NO;
     if([event isEqual:@"ready"]){
@@ -778,7 +816,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
         settings[@"enabled"]=@YES; [self persist:settings];
     }else if([event isEqual:@"paused"]){
         self.paused=[m[@"paused"] boolValue];
-        [self showFeedback:self.paused?@"已临时让位，恢复系统原指针":@"" error:!ok];
+        [self showFeedback:!ok?m[@"message"]:(self.paused?@"已临时让位，恢复系统原指针":@"") error:!ok];
     }else if([event isEqual:@"restored"]){
         self.trial=NO; self.active=NO; self.paused=NO;
         [self showFeedback:ok?@"已恢复系统原指针":(m[@"message"]?:@"恢复未完成") error:!ok];
@@ -899,7 +937,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
 
 - (void)copyDiagnostics:(id)sender{
     (void)sender;
-    NSDictionary *d=@{@"app":@"CatCursor 2.1.0",@"theme":@"V1.7",@"os":NSProcessInfo.processInfo.operatingSystemVersionString,
+    NSDictionary *d=@{@"app":[@"CatCursor " stringByAppendingString:[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@""],@"remoteReason":self.remoteReason?:@"",@"theme":@"V1.7",@"os":NSProcessInfo.processInfo.operatingSystemVersionString,
                       @"backendSelected":[self selectedBackend],@"modeSelected":[self selectedMode],
                       @"pointSizeSelected":@([self selectedPointSize]),@"lastWorkerEvent":self.lastEvent?:@{},
                       @"notice":@"不含屏幕截图、键盘输入或个人路径信息。"};

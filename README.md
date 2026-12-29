@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 2.1.0" src="https://img.shields.io/badge/version-2.1.0-61733c?style=flat-square">
+  <img alt="Source 2.1.1" src="https://img.shields.io/badge/source-2.1.1-61733c?style=flat-square">
   <img alt="macOS" src="https://img.shields.io/badge/platform-macOS-34382e?style=flat-square">
   <a href="LICENSE-CODE.txt"><img alt="Code license MIT" src="https://img.shields.io/badge/code-MIT-61733c?style=flat-square"></a>
 </p>
@@ -46,9 +46,17 @@ CatCursor 2.1 将 [happycatdogt](https://b23.tv/9GbiRGo) 的《普通的鼠标�
 
 受 macOS 原生光标接口 24 帧上限限制，原生模式无法直接播放 206 帧；CatCursor 默认对原生 24 帧做了运动感知清晰采样（压缩长静止发呆帧，保持清晰不拖影），若希望还原原速 24 帧或静态首帧可在面板右上角“更多”菜单切换。
 
-全帧皮肤使用 macOS 公开的最高窗口层级。系统授权提示（如自动化权限）仍可能遮住猫咪或显示原生箭头。遇到这种情况，请用系统指针完成操作。
+**源码 2.1.1** 修复了从完整全帧切到稳定原生时旧猫猫可能留在桌面的问题。现在会先从系统窗口列表确认旧窗口已经撤下，再启用原生指针。全帧模式在鼠标静止时减少重复检查，预览面板不可见时停止动画定时器。
+
+完整全帧模式保留 macOS 公开的最高窗口层级。系统报告猫猫被完全遮挡时，会先重新置前，仍被遮挡就交还系统指针，移开后恢复。系统授权提示仍可能显示原生箭头。
+
+检测到 UU 被控服务要求保持显示器唤醒，或识别到 Skydive 发出的全局鼠标操作时，完整全帧会暂时让位。菜单栏显示原因。UU 电脑端和手机端都可能触发，Skydive 在最后一次识别到操作后约 3 秒解除让位。两种信号都结束才会自动恢复。手动暂停仍需手动继续。
+
+这些信号无法覆盖所有远程会话。未触发时可用 ⌃⌥⌘R 还原，常用远控可选择“稳定原生”。
 
 ## 下载
+
+下列安装包为已发布的 2.1.0 版。要使用 2.1.1 的修复，请按下方的[源码构建步骤](#从源码构建与审计)编译。
 
 | 你的 Mac | 安装包 | 最低构建目标 |
 | :-- | :-- | :-- |

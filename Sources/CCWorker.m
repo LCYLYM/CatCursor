@@ -97,6 +97,7 @@ static int runWorker(BOOL nativeOnly){
     NSMutableData *buffer=[NSMutableData data];
     BOOL inputClosed=NO,finish=NO,usingNative=nativeOnly,nativePaused=NO;
     NSString *pausedMode=nil; NSInteger pausedSize=32;
+    NSString *reportedRemote=@"";
     double lastGuard=0;
     while(!finish&&!stopRequested){
         @autoreleasepool {
@@ -107,10 +108,8 @@ static int runWorker(BOOL nativeOnly){
                 }
                 lastGuard=now;
             }
-            BOOL skinActiveNow=!usingNative&&skin&&skin.running&&!skin.paused&&!skin.yielding;
-            BOOL skinYieldingNow=!usingNative&&skin&&skin.running&&!skin.paused&&skin.yielding;
             struct pollfd p={STDIN_FILENO,POLLIN|POLLHUP|POLLERR,0};
-            int polled=poll(&p,1,skinActiveNow?4:(skinYieldingNow?25:250));
+            int polled=poll(&p,1,skin&&!usingNative?[skin pollMilliseconds]:250);
             if(skin&&!usingNative){
                 NSEvent *event; int drained=0;
                 // Bound per-tick event drain so high-frequency drag storms cannot starve GUI heartbeats.
@@ -147,7 +146,15 @@ static int runWorker(BOOL nativeOnly){
                     emit(@"error",@{@"ok":@NO,@"message":@"命令格式非法。"});continue;
                 }
                 NSString *cmd=request[@"cmd"]; now=CCNow();
-                if([cmd isEqualToString:@"ping"]){state.ui_heartbeat=now;continue;}
+                if([cmd isEqualToString:@"ping"]){
+                    state.ui_heartbeat=now;
+                    NSString *remote=usingNative?@"":(skin.remoteReason?:@"");
+                    if([request[@"reportRemote"] boolValue]&&![remote isEqual:reportedRemote]){
+                        reportedRemote=remote;
+                        emit(@"remote",@{@"reason":remote});
+                    }
+                    continue;
+                }
                 if([cmd isEqualToString:@"select-role"]&&skin&&!usingNative){
                     BOOL ok=[request[@"role"] isKindOfClass:NSString.class]&&[skin selectRole:request[@"role"]];
                     emit(@"selection",@{@"ok":@(ok)});continue;
@@ -172,7 +179,7 @@ static int runWorker(BOOL nativeOnly){
                         }else emit(@"paused",@{@"ok":@YES,@"paused":@(nativePaused),@"backend":@"native"});
                     }else if(skin){
                         NSDictionary *r=[skin applyPaused:wantPause];
-                        emit(@"paused",@{@"ok":r[@"ok"],@"paused":r[@"paused"],@"backend":@"screen-skin",@"message":wantPause?@"已临时暂停，恢复原指针":@"已恢复猫猫指针"});
+                        emit(@"paused",@{@"ok":r[@"ok"],@"paused":r[@"paused"],@"backend":@"screen-skin",@"message":![r[@"ok"] boolValue]?@"指针尚未释放，正在重试":(wantPause?@"已临时暂停，恢复原指针":@"已恢复猫猫指针")});
                     }
                     continue;
                 }

@@ -2,7 +2,7 @@
 # Offline native build: only Apple's installed command-line tools are needed.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${CC_VERSION:-2.1.0}"
+VERSION="${CC_VERSION:-2.1.1}"
 if [[ "${1:-}" == "--help" ]]; then
   echo 'Usage: Scripts/build.sh   (macOS with installed Apple Command Line Tools)'
   echo 'Optional ARCHS="arm64 x86_64"; SIGN_IDENTITY="-" (local ad-hoc signing).'
@@ -27,7 +27,7 @@ for arch in $ARCHS; do
   case "$arch" in arm64|x86_64) ;; *) echo "拒绝非法架构：$arch"; exit 2;; esac
   MIN_VERSION="${MACOS_MIN:-11.0}"; if [[ "$arch" == x86_64 && -z "${MACOS_MIN:-}" ]]; then MIN_VERSION=10.15; fi
   out="$ROOT/build/$arch"; mkdir -p "$out"; objects=()
-  for name in main CCApp CCSession CCStorage CCNativeEngine CCSkinEngine CCTestWindow CCWorker; do
+  for name in main CCApp CCSession CCStorage CCNativeEngine CCRemoteActivity CCSkinEngine CCTestWindow CCWorker; do
     obj="$out/$name.o"
     "$CLANG" -arch "$arch" -isysroot "$SDK" -mmacosx-version-min="$MIN_VERSION" -fobjc-arc -fblocks -O2 \
       -ffile-prefix-map="$ROOT"=. -fdebug-prefix-map="$ROOT"=. \
@@ -42,7 +42,7 @@ for arch in $ARCHS; do
   "$CLANG" -arch "$arch" -isysroot "$SDK" -mmacosx-version-min="$MIN_VERSION" "${objects[@]}" \
     -Wl,-dead_strip \
     -framework Cocoa -framework QuartzCore -framework CoreGraphics -framework ApplicationServices -framework ImageIO \
-    -framework Security -framework Carbon -lproc -o "$out/CatCursor"
+    -framework Security -framework Carbon -framework IOKit -lproc -o "$out/CatCursor"
   binaries+=("$out/CatCursor")
 done
 # Construct in a new temporary directory. A failed compile never publishes a new partial app.

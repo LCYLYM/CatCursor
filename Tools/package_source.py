@@ -17,7 +17,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = os.environ.get("CC_VERSION", "2.1.0")
+VERSION = os.environ.get("CC_VERSION", "2.1.1")
 FIXED_TIME = (2026, 1, 1, 0, 0, 0)
 FORBIDDEN_NAMES = {".DS_Store", "SHA256SUMS.txt"}
 FORBIDDEN_PARTS = {".git", "build", "dist", "__pycache__", ".pytest_cache", "xcuserdata", "DerivedData"}
