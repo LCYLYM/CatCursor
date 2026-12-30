@@ -1,4 +1,4 @@
-# Testing · 验证范围（2.1.3）
+# Testing · 验证范围（2.1.4）
 
 ## 自动化与本机验证命令
 
@@ -14,9 +14,9 @@ python3 Tools/package_variants.py
 
 # 4. 开源脱敏全面审计
 python3 Tools/privacy_audit.py --app dist/CatCursor.app \
-  --dmg dist/CatCursor-2.1.3-Universal.dmg \
-  --dmg dist/CatCursor-2.1.3-AppleSilicon.dmg \
-  --dmg dist/CatCursor-2.1.3-Intel.dmg
+  --dmg dist/CatCursor-2.1.4-Universal.dmg \
+  --dmg dist/CatCursor-2.1.4-AppleSilicon.dmg \
+  --dmg dist/CatCursor-2.1.4-Intel.dmg
 ```
 
 真实系统光标冒烟测试（会短暂切换并还原指针）：
@@ -36,6 +36,14 @@ python3 Tests/test_skin_live.py --allow-cursor-changes --section recovery
 | 截图 / 多屏拖拽 / UU 远程等真实第三方软件交互 | 需在实际桌面与远控客户端中人工验收 |
 | Intel 真机与旧 macOS 版本 | 仅具备构建目标（Intel 10.15 / Apple Silicon 11.0），待对应设备实测 |
 | 完整重启登录 / 物理休眠唤醒 | 需在目标设备上实测生命周期恢复 |
+
+### 2.1.4 控制中心与截图
+
+在完整全帧下，从鼠标接近菜单栏时开始采样。按下控制中心按钮之前应已能读到猫猫光标，点击后立即向下移动，检查面板展开的前半秒及切换子面板期间没有再切回浮窗。分别移过蓝牙、音量和面板外的区域。离开菜单栏并关闭面板后应恢复单个猫猫浮窗。仅划过菜单栏时，确认正常回到桌面浮窗。
+
+对自动角色和固定猫猫分别验证。独立读取系统光标的图案、尺寸和热点，按实际分辨率与原始动画帧比对，核对位置变化、动画推进及旧浮窗撤下。自动模式需区分角色变化与普通箭头。重复显示、消失和临时回退均应记录。只看光标可见性或进程 CPU 无法验证猫猫是否保留和跟手。
+
+ControlProbe 的实屏用例还检查截屏时让位、勾选后显示、远控优先级和结束后恢复。验证实际像素时使用独立空白测试窗口，小范围截取画面，对照关闭、打开、再次关闭。系统区域截屏与第三方应用所用的窗口截图接口可以分别验证，接口结果不能替代某个应用完整的选区和导出流程。
 
 ### 2.1.3 摇动定位
 

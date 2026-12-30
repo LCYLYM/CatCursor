@@ -4,7 +4,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${CC_VERSION:-2.1.3}"
+VERSION="${CC_VERSION:-2.1.4}"
 APP="${CC_PACKAGE_APP:-$ROOT/dist/CatCursor.app}"
 VARIANT="${CC_PACKAGE_VARIANT:-Universal}"
 DMG="$ROOT/dist/CatCursor-${VERSION}-${VARIANT}.dmg"

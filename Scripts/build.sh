@@ -2,7 +2,7 @@
 # Offline native build: only Apple's installed command-line tools are needed.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${CC_VERSION:-2.1.3}"
+VERSION="${CC_VERSION:-2.1.4}"
 if [[ "${1:-}" == "--help" ]]; then
   echo 'Usage: Scripts/build.sh   (macOS with installed Apple Command Line Tools)'
   echo 'Optional ARCHS="arm64 x86_64"; SIGN_IDENTITY="-" (local ad-hoc signing).'

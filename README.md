@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Source 2.1.3" src="https://img.shields.io/badge/source-2.1.3-61733c?style=flat-square">
+  <img alt="Source 2.1.4" src="https://img.shields.io/badge/source-2.1.4-61733c?style=flat-square">
   <img alt="macOS" src="https://img.shields.io/badge/platform-macOS-34382e?style=flat-square">
   <a href="LICENSE-CODE.txt"><img alt="Code license MIT" src="https://img.shields.io/badge/code-MIT-61733c?style=flat-square"></a>
 </p>
@@ -31,7 +31,7 @@
 CatCursor 2.1 将 [happycatdogt](https://b23.tv/9GbiRGo) 的《普通的鼠标指针 V1.7》带到 macOS，补齐双斜向动态调整指针与修正热点，同时整合原生系统光标注册与加固后的完整全帧皮肤引擎。
 
 - **V1.7 全量 17 种角色、1,128 帧原始画面**：新增双斜向 150 帧动画，对齐 V1.7 精确点击热点。
-- **默认完整全帧模式**：30 fps 完整播放全部 1,128 帧动画并支持固定单只猫，内置不卡边缘、任务栏与切换应用防掉线、安全输入与截图自动让位机制。
+- **默认完整全帧模式**：30 fps 完整播放全部 1,128 帧动画并支持固定单只猫，内置不卡边缘、任务栏与切换应用防掉线、安全输入自动让位和截图显示选项。
 - **一键切换稳定原生模式**：直接向 macOS 注册指针，使用 24 帧动画。无需悬浮窗，也不隐藏系统指针。检测到 UU 被控信号时会还原原来的指针。
 - **安全可逆**：20 秒试用自动还原、原子备份与独立崩溃守护、菜单栏一键暂停让位、⌃⌥⌘R 全局恢复、可选登录自启。
 
@@ -41,7 +41,7 @@ CatCursor 2.1 将 [happycatdogt](https://b23.tv/9GbiRGo) 的《普通的鼠标�
 
 | 模式 | 特点 | 推荐场景 |
 | :-- | :-- | :-- |
-| **完整全帧（默认）** | 30 fps 完整播放 V1.7 原作 1,128 帧动画，支持“固定单只猫”全桌面常驻，支持任务栏/切应用防掉线与截图自动让位 | 想要最流畅的完整 206 帧猫猫动画或固定单只猫 |
+| **完整全帧（默认）** | 30 fps 完整播放 V1.7 原作 1,128 帧动画，支持“固定单只猫”全桌面常驻，可选择截图时是否显示猫猫 | 想要最流畅的完整 206 帧猫猫动画或固定单只猫 |
 | **稳定原生** | 系统原生硬件指针（29 槽位），不隐藏真光标、极低占用，内置运动优化清晰 24 帧与休眠/切屏自动补刷 | 特殊截图工具、跨屏拖拽、希望避免悬浮窗 |
 
 受 macOS 原生光标接口 24 帧上限限制，原生模式无法直接播放 206 帧；CatCursor 默认对原生 24 帧做了运动感知清晰采样（压缩长静止发呆帧，保持清晰不拖影），若希望还原原速 24 帧或静态首帧可在面板右上角“更多”菜单切换。
@@ -49,6 +49,12 @@ CatCursor 2.1 将 [happycatdogt](https://b23.tv/9GbiRGo) 的《普通的鼠标�
 **源码 2.1.1** 修复了从完整全帧切到稳定原生时旧猫猫可能留在桌面的问题。现在会先从系统窗口列表确认旧窗口已经撤下，再启用原生指针。全帧模式在鼠标静止时减少重复检查，预览面板不可见时停止动画定时器。
 
 完整全帧模式保留 macOS 公开的最高窗口层级。系统报告猫猫被完全遮挡时，会先重新置前，仍被遮挡就交还系统指针，移开后恢复。系统授权提示仍可能显示原生箭头。
+
+### 控制中心与截图
+
+从 **2.1.4** 起，鼠标进入菜单栏时，完整全帧就会把正在播放的猫猫交给 macOS 的光标层显示。点开控制中心、调音量或选蓝牙设备时，系统直接跟踪移动，保留动画、大小和点击位置。离开菜单栏并收起面板后，猫猫会回到桌面浮窗。固定猫猫的选择始终保留。
+
+大小滑块右侧的「截图时显示猫猫」默认关闭。勾选后允许完整全帧的猫猫出现在截图中，切换后立即生效。在菜单栏、控制中心和稳定原生模式下，能否截到光标还取决于截图工具的「显示鼠标指针」设置。单窗口截图通常不会包含独立浮窗，部分第三方工具也可能忽略窗口共享设置。需要确保画面没有猫猫时，请先从菜单栏暂停。
 
 ### 摇动鼠标指针以定位
 
@@ -66,13 +72,13 @@ CatCursor 2.1 将 [happycatdogt](https://b23.tv/9GbiRGo) 的《普通的鼠标�
 
 ## 下载
 
-[2.1.3 发布说明与 SHA-256 校验文件](https://github.com/LCYLYM/CatCursor/releases/tag/v2.1.3) · 不确定芯片型号时，下载通用版即可。
+[2.1.4 发布说明与 SHA-256 校验文件](https://github.com/LCYLYM/CatCursor/releases/tag/v2.1.4) · 不确定芯片型号时，下载通用版即可。
 
 | 你的 Mac | 安装包 | 最低构建目标 |
 | :-- | :-- | :-- |
-| Apple Silicon（M 系列） | [Apple Silicon DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.3/CatCursor-2.1.3-AppleSilicon.dmg) | macOS 11.0 |
-| Intel | [Intel DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.3/CatCursor-2.1.3-Intel.dmg) | macOS 10.15 |
-| 通用双架构 | [Universal DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.3/CatCursor-2.1.3-Universal.dmg) | 按芯片区分，同上 |
+| Apple Silicon（M 系列） | [Apple Silicon DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.4/CatCursor-2.1.4-AppleSilicon.dmg) | macOS 11.0 |
+| Intel | [Intel DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.4/CatCursor-2.1.4-Intel.dmg) | macOS 10.15 |
+| 通用双架构 | [Universal DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.4/CatCursor-2.1.4-Universal.dmg) | 按芯片区分，同上 |
 
 **已实机验证：Apple Silicon / macOS 27.0.1（原生与皮肤路径、回读恢复及安全事务）。** Intel 与旧系统仍待对应设备验证；详情见 [Docs/TESTING.md](Docs/TESTING.md)。
 

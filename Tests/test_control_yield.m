@@ -10,6 +10,31 @@
 - (void)observePointerSource:(pid_t)pid atTime:(double)now;
 - (CGFloat)displaySideAtTime:(double)now delta:(NSPoint)delta;
 - (void)withdrawPanel;
+- (void)checkPanelsAtTime:(double)now;
+- (BOOL)overMenuBar:(NSPoint)point;
+- (BOOL)useMenuCursorAt:(NSPoint)point time:(double)now;
+@end
+// Simulate only the open panel. The cursor and window calls still go to macOS.
+@interface FixtureSkin : CCSkinEngine
+@property BOOL controlCenter;
+@property BOOL onBar;
+- (BOOL)checkScreenEdges;
+@end
+@implementation FixtureSkin
+- (BOOL)overMenuBar:(NSPoint)point{(void)point;return self.onBar;}
+- (BOOL)checkScreenEdges{
+    for(NSScreen *display in NSScreen.screens){
+        NSRect frame=display.frame;
+        if(![super overMenuBar:NSMakePoint(NSMidX(frame),NSMaxY(frame))]||
+           ![super overMenuBar:NSMakePoint(NSMidX(frame),NSMaxY(frame)-12)]||
+           [super overMenuBar:NSMakePoint(NSMidX(frame),NSMidY(frame))])return NO;
+    }
+    return YES;
+}
+- (void)checkPanelsAtTime:(double)now{
+    if(self.controlCenter)[self setValue:@"control-center" forKey:@"panelReason"];
+    else [super checkPanelsAtTime:now];
+}
 @end
 static void checkShake(void){
     for(int axis=0;axis<3;axis++){
@@ -82,13 +107,45 @@ static void pump(CCSkinEngine *skin,double duration){
 }
 static BOOL check(CCSkinEngine *s,const char *label,BOOL own,NSString *reason,BOOL covered){
     NSDictionary *r=s.status;
-    BOOL pass=[r[@"hiddenByUs"] boolValue]==own&&[r[@"backgroundEnabled"] boolValue]==own&&
+    BOOL pass=![r[@"panelCursor"] boolValue]&&[r[@"hiddenByUs"] boolValue]==own&&[r[@"backgroundEnabled"] boolValue]==own&&
         [r[@"systemCursorVisible"] boolValue]!=own&&[r[@"windowVisible"] boolValue]==(own||covered)&&
         [r[@"yieldReason"] isEqual:reason]&&[r[@"covered"] boolValue]==covered;
     printf("%s %s own=%d background=%d system=%d panel=%d covered=%d yield=%s\n",pass?"PASS":"FAIL",label,
         [r[@"hiddenByUs"] boolValue],[r[@"backgroundEnabled"] boolValue],[r[@"systemCursorVisible"] boolValue],
         [r[@"windowVisible"] boolValue],[r[@"covered"] boolValue],[r[@"yieldReason"] UTF8String]);
     fflush(stdout);return pass;
+}
+static NSData *pixels(CGImageRef image,size_t side){
+    if(!image||!side||side>256)return nil;
+    NSMutableData *data=[NSMutableData dataWithLength:side*side*4];
+    CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx=CGBitmapContextCreate(data.mutableBytes,side,side,8,side*4,space,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if(!ctx)return nil;
+    CGContextDrawImage(ctx,CGRectMake(0,0,side,side),image);
+    CGContextRelease(ctx);
+    return data;
+}
+static BOOL checkPanelCat(CCSkinEngine *skin,const char *label){
+    NSDictionary *r=skin.status;
+    NSDictionary *role=[skin valueForKey:@"roles"][@"link"];
+    CGImageRef sheet=(__bridge CGImageRef)[skin valueForKey:@"sheets"][@"link"];
+    NSInteger frame=[r[@"frame"] integerValue];
+    CGImageRef expected=CGImageCreateWithImageInRect(sheet,CGRectMake(0,frame*64,64,64));
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    NSCursor *cursor=NSCursor.currentSystemCursor;
+#pragma clang diagnostic pop
+    CGImageRef actual=[cursor.image CGImageForProposedRect:NULL context:nil hints:nil];
+    size_t side=actual?CGImageGetWidth(actual):0;
+    BOOL pass=[r[@"selection"] isEqual:@"link"]&&[r[@"role"] isEqual:@"link"]&&
+        [r[@"panelCursor"] boolValue]&&[r[@"backgroundEnabled"] boolValue]&&![r[@"yielding"] boolValue]&&
+        ![r[@"windowVisible"] boolValue]&&![r[@"hiddenByUs"] boolValue]&&[r[@"systemCursorVisible"] boolValue]&&
+        NSEqualSizes(cursor.image.size,NSMakeSize(32,32))&&fabs(cursor.hotSpot.x-32*[role[@"hotspotX"] doubleValue])<0.5&&
+        fabs(cursor.hotSpot.y-32*[role[@"hotspotY"] doubleValue])<0.5&&[pixels(actual,side) isEqual:pixels(expected,side)];
+    if(expected)CGImageRelease(expected);
+    printf("%s %s frame=%ld\n",pass?"PASS":"FAIL",label,(long)frame);
+    return pass;
 }
 int main(int argc,const char **argv){@autoreleasepool{
     NSString *type=(__bridge NSString *)kIOPMAssertionTypeKey,*level=(__bridge NSString *)kIOPMAssertionLevelKey;
@@ -108,7 +165,7 @@ int main(int argc,const char **argv){@autoreleasepool{
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];[NSApp finishLaunching];
     int fd=CCAcquireLock(NULL);if(fd<0)return 73;
     FixtureRemote *fixture=[FixtureRemote new];fixture.active=YES;
-    CCSkinEngine *skin=[[CCSkinEngine alloc]initWithRemoteActivity:fixture];
+    FixtureSkin *skin=[[FixtureSkin alloc]initWithRemoteActivity:fixture];
     NSPanel *blocker=nil;
     BOOL ok=YES;
     @try{
@@ -120,6 +177,50 @@ int main(int argc,const char **argv){@autoreleasepool{
         ok&=check(skin,"UU ended",YES,@"",NO);
         NSPanel *panel=[skin valueForKey:@"panel"];
         assert(panel.ignoresMouseEvents&&!panel.canBecomeKeyWindow&&panel.worksWhenModal);
+        assert(!skin.showInScreenshots&&panel.sharingType==NSWindowSharingNone);
+        [skin setValue:@YES forKey:@"externalScreenshot"];
+        pump(skin,0.12);ok&=check(skin,"default screenshot",NO,@"screenshot",NO);
+        skin.showInScreenshots=YES;
+        pump(skin,0.22);ok&=check(skin,"opted in screenshot",YES,@"",NO);
+        assert(panel.sharingType==NSWindowSharingReadOnly);
+        fixture.active=YES;pump(skin,0.08);
+        ok&=check(skin,"UU overrides screenshot preference",NO,@"uu-remote",NO);
+        fixture.active=NO;[skin setValue:@NO forKey:@"externalScreenshot"];
+        skin.showInScreenshots=NO;pump(skin,0.3);
+        assert(panel.sharingType==NSWindowSharingNone);
+        ok&=check(skin,"capture ended",YES,@"",NO);
+        ok&=[skin selectRole:@"link"];
+        ok&=[skin checkScreenEdges];
+        skin.onBar=YES;pump(skin,0.12);
+        ok&=checkPanelCat(skin,"menu bar before press");
+        // The pointer can leave the button before the opening animation
+        // publishes the popover. There must be no trip back to the overlay.
+        skin.onBar=NO;pump(skin,0.08);
+        ok&=checkPanelCat(skin,"button released, panel still absent");
+        ok&=[skin useMenuCursorAt:NSZeroPoint time:CCNow()+0.8];
+        skin.controlCenter=YES;pump(skin,0.18);
+        ok&=checkPanelCat(skin,"Control Center pinned cat");
+        NSNumber *firstFrame=skin.status[@"frame"];
+        pump(skin,0.12);ok&=checkPanelCat(skin,"Control Center animation");
+        ok&=![firstFrame isEqual:skin.status[@"frame"]];
+        [skin applyPaused:YES];pump(skin,0.08);
+        ok&=check(skin,"pause in Control Center",NO,@"user-paused",NO);
+        [skin applyPaused:NO];pump(skin,0.1);
+        ok&=checkPanelCat(skin,"Control Center resume");
+        fixture.active=YES;pump(skin,0.08);
+        ok&=check(skin,"UU in Control Center",NO,@"uu-remote",NO);
+        fixture.active=NO;pump(skin,0.28);
+        ok&=checkPanelCat(skin,"Control Center after UU");
+        [skin setValue:@YES forKey:@"externalScreenshot"];pump(skin,0.08);
+        ok&=check(skin,"capture in Control Center",NO,@"screenshot",NO);
+        [skin setValue:@NO forKey:@"externalScreenshot"];pump(skin,0.12);
+        ok&=checkPanelCat(skin,"Control Center after capture");
+        skin.controlCenter=NO;
+        [skin setValue:nil forKey:@"panelReason"];pump(skin,0.07);
+        ok&=checkPanelCat(skin,"gap between panels");
+        pump(skin,0.23);
+        ok&=check(skin,"Control Center closed",YES,@"",NO);
+        ok&=[skin selectRole:@"auto"];
         // Replay only deltas. The real pointer stays at the same hotspot.
         double t=CCNow();
         for(int i=0;i<4;i++)

@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Source 2.1.3" src="https://img.shields.io/badge/source-2.1.3-61733c?style=flat-square">
+  <img alt="Source 2.1.4" src="https://img.shields.io/badge/source-2.1.4-61733c?style=flat-square">
   <img alt="macOS" src="https://img.shields.io/badge/platform-macOS-34382e?style=flat-square">
   <a href="LICENSE-CODE.txt"><img alt="Code license MIT" src="https://img.shields.io/badge/code-MIT-61733c?style=flat-square"></a>
 </p>
@@ -38,12 +38,18 @@ CatCursor 2.1 brings [happycatdogt](https://b23.tv/9GbiRGo)'s **V1.7** cursor pa
 
 | Mode | Characteristics | Best For |
 | :-- | :-- | :-- |
-| **Full-Frame Skin (default)** | Full 30 fps (all 1,128 frames), single-cat pinning, automatic yield on secure input or screenshots | Full original animation fidelity or pinning a single favorite cat |
+| **Full-Frame Skin (default)** | Full 30 fps (all 1,128 frames), single-cat pinning, secure input handoff and screenshot visibility control | Full original animation fidelity or pinning a single favorite cat |
 | **Stable Native** | Hardware cursor plane (29 slots), zero overlay, near-zero idle CPU, motion-aware 24-frame optimization, display/wake self-healing | Screenshot tools, multi-display dragging, avoiding overlays |
 
 **Source version 2.1.1** checks that the old overlay has left the onscreen window list before enabling Stable Native. This fixes a stale second cat after a mode switch. Full-Frame checks less often at rest, and the preview timer stops when the panel is hidden.
 
 Full-Frame retries ordering when macOS reports complete occlusion. If the cat remains covered, the system pointer takes over until the overlay is visible again. Protected dialogs may display the system arrow.
+
+### Control Center and screenshots
+
+Starting in **2.1.4**, Full-Frame hands the animation to macOS as the pointer enters the menu bar, before you open Control Center. The same cat, size and hotspot stay in use while you adjust sound or choose a Bluetooth device. The desktop overlay resumes once you leave the menu bar and close the panel.
+
+The checkbox next to the size slider allows the cat to appear in screenshots. It is off by default and takes effect immediately in Full-Frame. In the menu bar, in Control Center and in Stable Native, the capture tool’s own pointer setting also affects visibility. Single-window captures can omit the overlay, and some tools ignore window sharing preferences. Pause CatCursor from the menu bar if the cat must stay out of the capture.
 
 ### Shake mouse pointer to locate
 
@@ -59,13 +65,13 @@ Full-Frame also yields for about three seconds after the last global mouse event
 
 ## Download
 
-See the [2.1.3 release notes and SHA-256 checksums](https://github.com/LCYLYM/CatCursor/releases/tag/v2.1.3). If you're unsure which chip you have, choose Universal.
+See the [2.1.4 release notes and SHA-256 checksums](https://github.com/LCYLYM/CatCursor/releases/tag/v2.1.4). If you're unsure which chip you have, choose Universal.
 
 | Your Mac | Package | Minimum Build Target |
 | :-- | :-- | :-- |
-| Apple Silicon (M-series) | [Apple Silicon DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.3/CatCursor-2.1.3-AppleSilicon.dmg) | macOS 11.0 |
-| Intel | [Intel DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.3/CatCursor-2.1.3-Intel.dmg) | macOS 10.15 |
-| Both architectures | [Universal DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.3/CatCursor-2.1.3-Universal.dmg) | Per architecture |
+| Apple Silicon (M-series) | [Apple Silicon DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.4/CatCursor-2.1.4-AppleSilicon.dmg) | macOS 11.0 |
+| Intel | [Intel DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.4/CatCursor-2.1.4-Intel.dmg) | macOS 10.15 |
+| Both architectures | [Universal DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.4/CatCursor-2.1.4-Universal.dmg) | Per architecture |
 
 ## Build & Verify from Source
 

@@ -220,6 +220,7 @@ static NSTextField *makeLabel(NSString *text, CGFloat size, NSFontWeight weight,
 @property(nonatomic,strong) CCStageView *stage;
 @property(nonatomic,strong) NSTextField *roleBadge,*modeHint,*sizeValueLabel,*feedbackLabel;
 @property(nonatomic,strong) NSButton *pinButton,*loginIconButton,*moreButton,*primaryButton,*secondaryButton;
+@property(nonatomic,strong) NSButton *screenshotCheckbox;
 @property(nonatomic,strong) NSSegmentedControl *backendSegment;
 @property(nonatomic,strong) NSSlider *sizeSlider;
 @property(nonatomic,strong) NSMutableArray<NSButton*> *roleButtons;
@@ -313,6 +314,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
 
 - (void)loadSavedSelections{
     NSDictionary *saved=self.confirmedSettings;
+    self.screenshotCheckbox.state=[saved[@"showInScreenshots"] boolValue]?NSControlStateValueOn:NSControlStateValueOff;
     NSString *backend=saved[@"backend"];
     if([backend isEqual:@"native"])self.backendSegment.selectedSegment=1;
     else self.backendSegment.selectedSegment=0;
@@ -471,6 +473,10 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.sizeValueLabel=makeLabel(@"32 pt",12,NSFontWeightMedium,NSColor.labelColor);
     self.sizeValueLabel.font=[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium];
     self.sizeValueLabel.alignment=NSTextAlignmentRight;
+    self.screenshotCheckbox=[NSButton checkboxWithTitle:@"截图时显示猫猫" target:self action:@selector(screenshotChanged:)];
+    self.screenshotCheckbox.translatesAutoresizingMaskIntoConstraints=NO;
+    [self.screenshotCheckbox setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [card addSubview:self.screenshotCheckbox];
 
     [card addSubview:self.backendSegment]; [card addSubview:self.modeHint];
     [card addSubview:smallCur]; [card addSubview:self.sizeSlider]; [card addSubview:largeCur]; [card addSubview:self.sizeValueLabel];
@@ -548,7 +554,9 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
         [largeCur.centerYAnchor constraintEqualToAnchor:smallCur.centerYAnchor],
         [largeCur.widthAnchor constraintEqualToConstant:20],
         [self.sizeValueLabel.leadingAnchor constraintEqualToAnchor:largeCur.trailingAnchor constant:8],
-        [self.sizeValueLabel.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
+        [self.screenshotCheckbox.leadingAnchor constraintEqualToAnchor:self.sizeValueLabel.trailingAnchor constant:18],
+        [self.screenshotCheckbox.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
+        [self.screenshotCheckbox.centerYAnchor constraintEqualToAnchor:smallCur.centerYAnchor],
         [self.sizeValueLabel.centerYAnchor constraintEqualToAnchor:smallCur.centerYAnchor],
         [self.sizeValueLabel.widthAnchor constraintEqualToConstant:44],
 
@@ -629,6 +637,20 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
 
 - (void)optionsChanged:(id)sender{(void)sender;[self syncStageAndStrip];}
 
+- (void)screenshotChanged:(NSButton *)sender{
+    BOOL show=sender.state==NSControlStateValueOn;
+    NSMutableDictionary *settings=[self.confirmedSettings mutableCopy]?:[NSMutableDictionary new];
+    settings[@"showInScreenshots"]=@(show);
+    if(![self persist:settings]){
+        sender.state=show?NSControlStateValueOff:NSControlStateValueOn;
+        return;
+    }
+    if((self.active||self.trial)&&[self.runningBackend isEqual:@"skin"]){
+        if(![self send:@{@"cmd":@"screenshot-visibility",@"showInScreenshots":@(show)}])
+            [self showFeedback:@"偏好已保存，重新启用完整全帧后生效" error:YES];
+    }
+}
+
 - (void)showFeedback:(NSString *)text error:(BOOL)error{
     self.feedbackLabel.stringValue=text?:@"";
     self.feedbackLabel.textColor=error?NSColor.systemRedColor:NSColor.secondaryLabelColor;
@@ -639,6 +661,9 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     BOOL interactive=!self.busy&&!self.closing;
     self.backendSegment.enabled=interactive; self.sizeSlider.enabled=interactive;
     self.pinButton.enabled=interactive; self.loginIconButton.enabled=interactive;
+    BOOL skinSelected=[[self selectedBackend] isEqual:@"skin"];
+    self.screenshotCheckbox.enabled=interactive&&skinSelected;
+    self.screenshotCheckbox.toolTip=skinSelected?@"仅影响完整全帧。部分截图工具会忽略窗口设置，需要时请先暂停猫猫。":@"稳定原生由系统或截图工具的“显示鼠标指针”选项决定";
 
     BOOL dirty=[self settingsChangedWhileActive];
     if(self.trial){
@@ -801,6 +826,10 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
 }
 - (void)event:(NSDictionary *)m{
     NSString *event=m[@"event"];
+    if([event isEqual:@"screenshot-visibility"]){
+        if(![m[@"ok"] boolValue])[self showFeedback:@"截图偏好已保存，重新启用完整全帧后生效" error:YES];
+        return;
+    }
     if([event isEqual:@"remote"]){
         BOOL wasWaiting=self.remoteReason.length&&!self.active&&!self.trial;
         self.remoteReason=m[@"reason"];
@@ -885,6 +914,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.busy=YES; self.trial=NO; [self updateControls];
     [self showFeedback:@"正在应用猫猫指针……" error:NO];
     NSDictionary *cmd=@{@"cmd":@"activate",@"backend":self.runningBackend,@"mode":self.runningMode,
+                        @"showInScreenshots":self.confirmedSettings[@"showInScreenshots"]?:@NO,
                         @"size":@(self.runningSize),@"role":self.fixedRole?[self selectedRoleID]:@"auto"};
     if(![self send:cmd]){self.busy=NO;[self showFeedback:@"无法连接指针引擎，请点右上角重连。" error:YES];[self updateControls];}
 }
@@ -893,6 +923,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     (void)sender; if(!self.trial||self.busy)return;
     if(![self.confirmedSettings[@"enabled"] boolValue]){
         NSDictionary *settings=@{@"enabled":@NO,@"login":@(self.loginIconButton.state==NSControlStateValueOn),
+                                 @"showInScreenshots":self.confirmedSettings[@"showInScreenshots"]?:@NO,
                                  @"backend":self.runningBackend?:@"skin",@"mode":self.runningMode?:@"full",
                                  @"size":@(self.runningSize?:32),@"role":self.fixedRole?[self selectedRoleID]:@"auto"};
         if(![self persist:settings])return;
@@ -989,7 +1020,8 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.runningBackend=s[@"backend"]?:@"skin";
     self.runningMode=s[@"mode"]?:([self.runningBackend isEqual:@"native"]?@"smooth":@"full");
     self.runningSize=[s[@"size"] integerValue]?:32;
-    if(![self send:@{@"cmd":@"activate",@"backend":self.runningBackend,@"mode":self.runningMode,@"size":@(self.runningSize),@"role":s[@"role"]?:@"auto"}]){
+    if(![self send:@{@"cmd":@"activate",@"backend":self.runningBackend,@"mode":self.runningMode,@"size":@(self.runningSize),
+                     @"showInScreenshots":s[@"showInScreenshots"]?:@NO,@"role":s[@"role"]?:@"auto"}]){
         self.busy=NO; self.autoConfirm=NO;
     }
     [self updateControls];

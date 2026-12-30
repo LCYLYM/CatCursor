@@ -200,6 +200,12 @@ static int runWorker(BOOL nativeOnly){
                     }
                     continue;
                 }
+                if([cmd isEqualToString:@"screenshot-visibility"]){
+                    BOOL ok=skin&&skin.running&&!usingNative&&[request[@"showInScreenshots"] isKindOfClass:NSNumber.class];
+                    if(ok)skin.showInScreenshots=[request[@"showInScreenshots"] boolValue];
+                    emit(@"screenshot-visibility",@{@"ok":@(ok)});
+                    continue;
+                }
                 if([cmd isEqualToString:@"select-role"]&&skin&&!usingNative){
                     BOOL ok=[request[@"role"] isKindOfClass:NSString.class]&&[skin selectRole:request[@"role"]];
                     emit(@"selection",@{@"ok":@(ok)});continue;
@@ -254,6 +260,7 @@ static int runWorker(BOOL nativeOnly){
                         nativeMode=request[@"mode"];nativeSize=[request[@"size"] integerValue];
                         r=[native applyMode:nativeMode pointSize:nativeSize monitor:monitor];
                     }else{
+                        skin.showInScreenshots=[request[@"showInScreenshots"] isKindOfClass:NSNumber.class]&&[request[@"showInScreenshots"] boolValue];
                         r=[skin applyMode:request[@"mode"] pointSize:[request[@"size"] integerValue]];
                         if([r[@"ok"] boolValue]&&request[@"role"]){
                             if(![request[@"role"] isKindOfClass:NSString.class]||![skin selectRole:request[@"role"]]){

@@ -62,19 +62,67 @@ static BOOL windowRemoved(CGWindowID number){
 @end
 
 // Compare only cursor artwork, never screen pixels or the contents of another app.
-static NSString *fingerprint(CGImageRef image){
-    if(!image)return nil;
-    unsigned char pixels[32*32*4]={0};
+static NSData *cursorPixels(CGImageRef image,size_t side){
+    if(!image||!side||side>256)return nil;
+    NSMutableData *pixels=[NSMutableData dataWithLength:side*side*4];
     CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
-    CGContextRef c=CGBitmapContextCreate(pixels,32,32,8,128,cs,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
+    CGContextRef c=CGBitmapContextCreate(pixels.mutableBytes,side,side,8,side*4,cs,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
     CGColorSpaceRelease(cs); if(!c)return nil;
-    CGContextDrawImage(c,CGRectMake(0,0,32,32),image); CGContextRelease(c);
-    return CCSHA256([NSData dataWithBytes:pixels length:sizeof(pixels)]);
+    CGContextDrawImage(c,CGRectMake(0,0,side,side),image); CGContextRelease(c);
+    return pixels;
+}
+static NSString *fingerprint(CGImageRef image){
+    NSData *pixels=cursorPixels(image,32);
+    return pixels?CCSHA256(pixels):nil;
 }
 static CGImageRef cursorImage(NSCursor *cursor){return [cursor.image CGImageForProposedRect:NULL context:nil hints:nil];}
+static NSCursor *systemCursor(void){
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    return NSCursor.currentSystemCursor;
+#pragma clang diagnostic pop
+}
+static BOOL sameCursor(NSCursor *a,NSCursor *b){
+    if(!a||!b||!NSEqualSizes(a.image.size,b.image.size)||
+        fabs(a.hotSpot.x-b.hotSpot.x)>0.5||fabs(a.hotSpot.y-b.hotSpot.y)>0.5)return NO;
+    // Cropping and resampling a strip can round differently from resampling
+    // an isolated frame. Compare at the actual cursor resolution instead.
+    CGImageRef actual=cursorImage(a),expected=cursorImage(b);
+    if(!actual||!expected)return NO;
+    size_t side=CGImageGetWidth(actual);
+    return [cursorPixels(actual,side) isEqual:cursorPixels(expected,side)];
+}
+static int cursorSeed(void){
+    static int(*seed)(void); static dispatch_once_t once;
+    dispatch_once(&once,^{seed=dlsym(sky(),"CGSCurrentCursorSeed");});
+    return seed?seed():-1;
+}
 static BOOL isScreenshotApp(NSRunningApplication *a){
     NSString *b=a.bundleIdentifier?:@"";
     return [b isEqual:@"com.apple.screencaptureui"];
+}
+
+// Control Center can stall WindowServer submissions even outside its panel.
+// Its status items and Xnip can both remain resident after a popover closes.
+static NSString *panelKind(NSDictionary *window){
+    if([window[(__bridge NSString *)kCGWindowLayer] intValue]<NSMainMenuWindowLevel)return nil;
+    NSDictionary *bounds=window[(__bridge NSString *)kCGWindowBounds];
+    CGRect rect;
+    if(!bounds||!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds,&rect)||
+       rect.size.width<100||rect.size.height<50)return nil;
+    pid_t pid=[window[(__bridge NSString *)kCGWindowOwnerPID] intValue];
+    if(pid<=0||pid==getpid())return nil;
+    NSString *bundle=[NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier;
+    if([bundle isEqual:@"com.apple.controlcenter"])return @"control-center";
+    if([bundle isEqual:@"com.apple.screencaptureui"])return @"screenshot";
+    // Xnip stays resident. A menu item, editor or pinned image is not a capture.
+    if([bundle isEqual:@"com.zzd.Xnip"]||[bundle isEqual:@"com.zzd.XnipHelper"]){
+        for(NSScreen *screen in NSScreen.screens){
+            NSNumber *display=screen.deviceDescription[@"NSScreenNumber"];
+            if(display&&CGRectContainsRect(CGRectInset(rect,-1,-1),CGDisplayBounds(display.unsignedIntValue)))return @"screenshot";
+        }
+    }
+    return nil;
 }
 
 @interface CCSkinEngine ()
@@ -87,6 +135,11 @@ static BOOL isScreenshotApp(NSRunningApplication *a){
 @property(nonatomic) double skydiveUntil;
 @property(nonatomic) double coveredSince,lastMovement,nextFrame;
 @property(nonatomic) CGWindowID retiringWindow;
+@property(nonatomic,strong) NSData *windowIDs;
+@property(nonatomic,copy) NSString *panelReason;
+@property(nonatomic) double nextPanelCheck,nextCursorAttempt,panelRetireDeadline;
+@property(nonatomic,strong) NSCursor *panelCursor,*underlyingCursor;
+@property(nonatomic) int panelSeed;
 @property(nonatomic,strong) CCSkinView *view;
 @property(nonatomic,strong) NSDictionary *roles,*sheets;
 @property(nonatomic,strong) NSMutableDictionary *templates;
@@ -104,6 +157,9 @@ static BOOL isScreenshotApp(NSRunningApplication *a){
 @implementation CCSkinEngine {
     NSUInteger _tickGaps[128];
     CCShake _shake;
+    NSRect _menuScreen;
+    CGFloat _menuBottom;
+    double _menuCursorUntil;
 }
 - (BOOL)available{return YES;}
 - (NSString *)unavailableReason{return @"";}
@@ -184,6 +240,8 @@ static BOOL isSkydive(NSString *bundleID){
     // can reset WindowServer cursor visibility or panel ordering. Clear any transient
     // external-override cooldown immediately so the cat cursor resumes on the foreground app.
     if(!self.running)return;
+    _menuScreen=NSZeroRect;
+    self.windowIDs=nil;self.panelReason=nil;self.nextPanelCheck=0;
     if([n.name isEqual:NSWorkspaceDidWakeNotification])[self refreshPointerMonitor];
     self.needsBackgroundRefresh=YES;
     self.lastOrderFront=0;
@@ -271,6 +329,7 @@ static BOOL isSkydive(NSString *bundleID){
     return NO;
 }
 - (BOOL)releaseControl{
+    [self clearPanelCursor];
     if(![self releaseSystemHide])return NO;
     if(self.backgroundEnabled){
         if(!backgroundCursor(NO))return NO;
@@ -288,11 +347,142 @@ static BOOL isSkydive(NSString *bundleID){
     self.coveredSince=0;
     if(self.view.hidden)self.view.hidden=NO;
 }
+// During Control Center transitions a moving NSPanel can block in AppKit
+// for hundreds of milliseconds. Send the same full-frame artwork and hotspot
+// to the system cursor instead. No named cursor registration or global theme.
+- (void)clearPanelCursor{
+    if(!self.panelCursor)return;
+    int seed=cursorSeed();
+    if((seed!=-1&&seed==self.panelSeed)||(seed==-1&&sameCursor(systemCursor(),self.panelCursor))){
+        [(self.underlyingCursor?:NSCursor.arrowCursor) set];
+    }
+    self.panelCursor=nil;self.underlyingCursor=nil;
+    self.panelRetireDeadline=0;
+    self.lastFingerprint=nil;self.lastOrderFront=0;
+}
+- (BOOL)presentPanelCursor:(NSDictionary *)role frameChanged:(BOOL)changed{
+    if(!self.view.image||!self.backgroundEnabled){[self clearPanelCursor];return NO;}
+    BOOL first=!self.panelCursor;
+    if(first||changed){
+        CGFloat side=self.pointSize;
+        NSImage *im=[[NSImage alloc]initWithCGImage:(__bridge CGImageRef)self.view.image size:NSMakeSize(side,side)];
+        NSPoint hot=NSMakePoint([role[@"hotspotX"] doubleValue]*side,[role[@"hotspotY"] doubleValue]*side);
+        NSCursor *next=[[NSCursor alloc]initWithImage:im hotSpot:hot];
+        if(!next){[self clearPanelCursor];self.nextCursorAttempt=CCNow()+0.5;return NO;}
+        [next set];
+        self.panelCursor=next;
+        self.lastSeed=self.panelSeed=cursorSeed();
+        if(first&&!sameCursor(systemCursor(),next)){
+            // Do not remove a working overlay if the foreground application
+            // or OS rejected the custom cursor.
+            [self clearPanelCursor];
+            self.nextCursorAttempt=CCNow()+0.5;
+            return NO;
+        }
+    }
+    if(first){
+        _shake=(CCShake){0};
+        self.panelRetireDeadline=CCNow()+0.4;
+        [self withdrawPanel];
+    }
+    if(self.hiddenByUs){
+        // orderOut can remain pending during the opening animation. Recheck
+        // on the next tick without blocking pause, remote handoff or exit.
+        if(!windowRemoved((CGWindowID)self.panel.windowNumber)){
+            if(CCNow()<self.panelRetireDeadline)return YES;
+            [self clearPanelCursor];
+            self.nextCursorAttempt=CCNow()+0.5;
+            return NO;
+        }
+        if(![self releaseSystemHide]){
+            [self clearPanelCursor];
+            return NO;
+        }
+        // The menu can reset the cursor while AppKit removes the window.
+        [self.panelCursor set];
+        self.lastSeed=self.panelSeed=cursorSeed();
+    }
+    return YES;
+}
 - (void)enterYield:(NSString *)reason until:(double)until{
     _shake=(CCShake){0};
+    _menuCursorUntil=0;
     self.yielding=YES; self.yieldReason=reason; self.yieldUntil=MAX(self.yieldUntil,until);
     self.probingHide=NO;
-    if([self releaseControl]||!self.hiddenByUs)[self withdrawPanel];
+    if([self releaseSystemHide]){
+        [self withdrawPanel];
+        [self releaseControl];
+    }
+}
+- (void)setShowInScreenshots:(BOOL)show{
+    _showInScreenshots=show;
+    // Apply before a capture starts. A resident tool can take a snapshot
+    // before it presents any UI. Newer capture clients may ignore this hint.
+    self.panel.sharingType=show?NSWindowSharingReadOnly:NSWindowSharingNone;
+    if(self.running){
+        self.windowIDs=nil;self.nextPanelCheck=0;
+        [self tick];
+    }
+}
+- (void)refreshPanelReason{
+    CFArrayRef windows=CGWindowListCreate(kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID);
+    if(!windows)return;
+    // CGWindowListCreate returns raw window numbers, not CF objects. Avoid
+    // enumerating metadata on every movement when the window list is stable.
+    CFIndex count=CFArrayGetCount(windows);
+    NSMutableData *ids=[NSMutableData dataWithLength:count*sizeof(void *)];
+    if(count)CFArrayGetValues(windows,CFRangeMake(0,count),ids.mutableBytes);
+    if([ids isEqual:self.windowIDs]){
+        CFRelease(windows);return;
+    }
+    NSArray *info=CFBridgingRelease(CGWindowListCreateDescriptionFromArray(windows));
+    CFRelease(windows);
+    if(!info)return;
+    self.windowIDs=ids;
+    self.panelReason=nil;
+    for(NSDictionary *window in info){
+        NSString *reason=panelKind(window);
+        if([reason isEqual:@"screenshot"]){
+            if(!self.showInScreenshots){self.panelReason=reason;break;}
+        }else if(reason)self.panelReason=reason;
+    }
+}
+- (void)checkPanelsAtTime:(double)now{
+    // Check window IDs during movement, briefly after a menu interaction,
+    // or until a detected panel closes. No background polling while idle.
+    if(!self.nextPanelCheck||((self.panelReason||now-self.lastMovement<1.25)&&now>=self.nextPanelCheck)){
+        self.nextPanelCheck=now+0.10;
+        [self refreshPanelReason];
+    }
+}
+// Use Cocoa screen coordinates, including the very top edge. The menu bar
+// can extend below the status item itself on a display with a camera housing.
+- (BOOL)overMenuBar:(NSPoint)point{
+    if(!NSMouseInRect(point,_menuScreen,NO)){
+        _menuScreen=NSZeroRect;
+        for(NSScreen *display in NSScreen.screens){
+            NSRect frame=display.frame;
+            if(!NSMouseInRect(point,frame,NO))continue;
+            _menuScreen=frame;
+            CGFloat height=MAX(NSStatusBar.systemStatusBar.thickness,NSMaxY(frame)-NSMaxY(display.visibleFrame));
+            if(@available(macOS 12.0,*))height=MAX(height,display.safeAreaInsets.top);
+            _menuBottom=NSMaxY(frame)-height;
+            break;
+        }
+    }
+    return !NSIsEmptyRect(_menuScreen)&&point.y>=_menuBottom;
+}
+- (BOOL)useMenuCursorAt:(NSPoint)point time:(double)now{
+    // Transfer while approaching the button. WindowServer can block for
+    // hundreds of milliseconds once the popover starts to animate.
+    BOOL overBar=[self overMenuBar:point];
+    BOOL entering=overBar&&!self.panelCursor&&self.panel.visible&&!self.nextCursorAttempt;
+    if(!entering)[self checkPanelsAtTime:now];
+    // Bridge the delay between leaving the button and seeing its panel.
+    // Once open, allow short gaps between adjacent Control Center panels.
+    if([self.panelReason isEqual:@"control-center"])_menuCursorUntil=now+0.20;
+    else if(overBar)_menuCursorUntil=now+1.25;
+    return now<_menuCursorUntil;
 }
 - (NSDictionary *)applyPaused:(BOOL)paused{
     if(!self.running)return @{@"ok":@YES,@"paused":@NO};
@@ -333,6 +523,8 @@ static BOOL isSkydive(NSString *bundleID){
                                              styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel
                                                backing:NSBackingStoreBuffered defer:NO];
     self.panel.title=@"CatCursorSkin";
+    self.panel.sharingType=self.showInScreenshots?NSWindowSharingReadOnly:NSWindowSharingNone;
+    self.windowIDs=nil;self.panelReason=nil;self.nextPanelCheck=0;self.nextCursorAttempt=0;
     self.panel.opaque=NO; self.panel.backgroundColor=NSColor.clearColor; self.panel.hasShadow=NO;
     self.panel.ignoresMouseEvents=YES;
     self.panel.animationBehavior=NSWindowAnimationBehaviorNone;
@@ -355,9 +547,11 @@ static BOOL isSkydive(NSString *bundleID){
     self.renderedFrames=0; self.seenRoles=[NSMutableSet set]; self.recognitionReads=0;
     self.tickSamples=0; self.lastTick=0; self.tickGapMax=0; self.tickWorkMax=0; memset(_tickGaps,0,sizeof(_tickGaps));
     [self tick];
-    for(int attempt=0;attempt<15&&self.running&&!self.remoteReason&&cursorVisible();attempt++){usleep(10000);[NSApp updateWindows];[self tick];}
+    for(int attempt=0;attempt<15&&self.running&&!self.yielding&&!self.panelCursor&&cursorVisible();attempt++){usleep(10000);[NSApp updateWindows];[self tick];}
     if(self.hiddenByUs&&!cursorVisible()&&!self.panel.visible)[self tick];
-    if(!self.running||(!self.remoteReason&&(!self.hiddenByUs||cursorVisible()))){
+    BOOL handedOff=self.remoteReason||[self.yieldReason isEqual:@"screenshot"];
+    BOOL presented=self.panelCursor?(!self.hiddenByUs&&cursorVisible()&&!self.panel.visible):(self.hiddenByUs&&!cursorVisible());
+    if(!self.running||(!handedOff&&!presented)){
         CCLog([NSString stringWithFormat:@"skin start running=%d ownHide=%d visible=%d console=%d",self.running,self.hiddenByUs,cursorVisible(),CCIsConsoleSession()]);
         [self restore]; return @{@"ok":@NO,@"message":@"系统指针隐藏未通过回读，已恢复。"};
     }
@@ -369,8 +563,11 @@ static BOOL isSkydive(NSString *bundleID){
     if(!self.running||self.paused||self.remoteReason)return 250;
     if(self.yielding)return 25;
     double now=CCNow();
-    if(!self.hiddenByUs&&!self.view.hidden)return 4;
-    if(now-self.lastMovement<0.12||self.probingHide||self.needsBackgroundRefresh)return 4;
+    if(!self.hiddenByUs&&!self.view.hidden&&!self.panelCursor)return 4;
+    // A newly entered control can reset the cursor several times in one
+    // display frame. Check the seed promptly during that brief transition.
+    if(self.panelCursor&&self.panelSeed!=-1&&now-self.lastMovement<0.12&&now-self.lastRecognition<0.08)return 1;
+    if(now<self.panelRetireDeadline||now-self.lastMovement<0.12||self.probingHide||self.needsBackgroundRefresh)return 4;
     if(self.nextFrame<=0||self.view.hidden)return 12;
     return MAX(1,MIN(12,(int)ceil((self.nextFrame-now)*1000)));
 }
@@ -407,13 +604,17 @@ static BOOL isSkydive(NSString *bundleID){
     self.remoteReason=[self.remote activeAtTime:now]?@"uu-remote":(now<self.skydiveUntil?@"skydive":nil);
     if(self.remoteReason){[self enterYield:self.remoteReason until:now+0.2];return;}
     if(IsSecureEventInputEnabled()){[self enterYield:@"secure-input" until:now+0.05];return;}
-    if(self.externalScreenshot){[self enterYield:@"screenshot" until:now+0.05];return;}
+    if(self.externalScreenshot&&!self.showInScreenshots){[self enterYield:@"screenshot" until:now+0.05];return;}
 
     NSPoint curMouse=NSEvent.mouseLocation;
     NSPoint delta=NSMakePoint(curMouse.x-self.lastMousePoint.x,curMouse.y-self.lastMousePoint.y);
     BOOL pointerMoved=!NSEqualPoints(curMouse,self.lastMousePoint);
     self.lastMousePoint=curMouse;
-    if(pointerMoved)self.lastMovement=now;
+    if(pointerMoved||NSEvent.pressedMouseButtons)self.lastMovement=now;
+    BOOL useMenuCursor=[self useMenuCursorAt:curMouse time:now];
+    if([self.panelReason isEqual:@"screenshot"]){[self enterYield:self.panelReason until:0];return;}
+    if(!useMenuCursor)self.nextCursorAttempt=0;
+    BOOL useCursor=useMenuCursor&&now>=self.nextCursorAttempt;
 
     if(self.yielding){
         BOOL wakeEarly=NO;
@@ -429,7 +630,7 @@ static BOOL isSkydive(NSString *bundleID){
         self.needsBackgroundRefresh=YES; self.lastOrderFront=0;
     }
 
-    if(self.needsBackgroundRefresh&&!self.view.hidden){
+    if((self.needsBackgroundRefresh&&!self.view.hidden)||(useCursor&&!self.backgroundEnabled)){
         self.needsBackgroundRefresh=NO;
         if(!backgroundCursor(YES)){
             [self enterYield:@"background-denied" until:now+0.5];return;
@@ -466,19 +667,38 @@ static BOOL isSkydive(NSString *bundleID){
         return;
     }
 
-    static int(*seed)(void); static dispatch_once_t once; dispatch_once(&once,^{seed=dlsym(sky(),"CGSCurrentCursorSeed");});
-    int currentSeed=seed?seed():0;
-    BOOL seedChanged=seed&&currentSeed!=self.lastSeed;
-    if(seedChanged)self.recognitionRetryUntil=now+0.1;
-    BOOL artworkChanged=!self.lastFingerprint||seedChanged||
-        (now<self.recognitionRetryUntil&&now-self.lastRecognition>=1.0/60)||
-        (!seed&&now-self.lastRecognition>=1.0/30);
+    if(!useCursor&&self.panelCursor){
+        // Hide the outgoing cursor before reordering the overlay. Restoring
+        // the underlying cursor while hidden avoids a visible arrow flash.
+        if(![self ensureHidden:now mouse:curMouse])return;
+        [self clearPanelCursor];
+    }
+    int currentSeed=cursorSeed();
+    BOOL hasSeed=currentSeed!=-1;
+    BOOL seedChanged=hasSeed&&currentSeed!=self.lastSeed;
+    BOOL overridden=self.panelCursor&&(hasSeed?currentSeed!=self.panelSeed:now-self.lastRecognition>=1.0/30);
+    if(useCursor&&(!self.panelCursor||overridden)){
+        NSCursor *observed=systemCursor();
+        if(overridden&&sameCursor(observed,self.panelCursor)){
+            overridden=NO;
+            self.panelSeed=currentSeed;
+        }else{
+            self.underlyingCursor=observed;
+            if(overridden){
+                // Reassert the last frame before fingerprinting a new role.
+                [self.panelCursor set];
+                self.panelSeed=cursorSeed();
+            }
+        }
+        self.lastRecognition=now;
+    }
+    if(!useCursor&&seedChanged)self.recognitionRetryUntil=now+0.1;
+    BOOL artworkChanged=!self.lastFingerprint||(useCursor?(!self.panelCursor||overridden):
+        (seedChanged||(now<self.recognitionRetryUntil&&now-self.lastRecognition>=1.0/60)||
+         (!hasSeed&&now-self.lastRecognition>=1.0/30)));
     if(!self.forcedRole&&artworkChanged){
-        self.lastSeed=currentSeed; self.recognitionReads++;
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-        NSCursor *cursor=NSCursor.currentSystemCursor;
-#pragma clang diagnostic pop
+        self.lastSeed=self.panelCursor?self.panelSeed:currentSeed; self.recognitionReads++;
+        NSCursor *cursor=useCursor?self.underlyingCursor:systemCursor();
         NSString *key=fingerprint(cursorImage(cursor));
         if(key&&![key isEqual:self.lastFingerprint]){
             self.lastFingerprint=key; NSString *role=self.templates[key]; self.recognized=role!=nil;
@@ -499,7 +719,11 @@ static BOOL isSkydive(NSString *bundleID){
     if(frameChanged){
         self.frame=frame; NSInteger pixels=self.pointSize*2;
         CGImageRef image=CGImageCreateWithImageInRect((__bridge CGImageRef)self.sheets[self.role],CGRectMake(0,frame*pixels,pixels,pixels));
-        self.view.image=image?CFBridgingRelease(image):nil; self.view.needsDisplay=YES; self.renderedFrames++;
+        self.view.image=image?CFBridgingRelease(image):nil; self.renderedFrames++;
+    }
+    if(useCursor&&[self presentPanelCursor:role frameChanged:frameChanged]){
+        self.tickWorkMax=MAX(self.tickWorkMax,(CCNow()-now)*1000);
+        return;
     }
     CGFloat side=[self displaySideAtTime:now delta:delta];
     NSPoint mouse=artworkChanged||frameChanged?NSEvent.mouseLocation:curMouse;
@@ -515,6 +739,9 @@ static BOOL isSkydive(NSString *bundleID){
     // Do not publish a second pointer until the system cursor is actually hidden.
     if(!self.view.hidden&&![self ensureHidden:now mouse:curMouse])return;
     BOOL newlyOrdered=!self.panel.isVisible;
+    // Invalidating a withdrawn view can still make AppKit wait on a
+    // WindowServer transaction. Redraw only on the overlay path.
+    if(frameChanged||newlyOrdered)self.view.needsDisplay=YES;
     if(newlyOrdered||(!self.view.hidden&&(!self.lastOrderFront||
         ((moved||seedChanged)&&now-self.lastOrderFront>=0.12)))){
         [self.panel orderFrontRegardless];self.lastOrderFront=now;
@@ -589,6 +816,7 @@ static BOOL isSkydive(NSString *bundleID){
     NSPoint point=NSEvent.mouseLocation;
     NSString *pxKey=[NSString stringWithFormat:@"%ld",(long)self.pointSize*2];
     return @{@"ok":@YES,@"backend":@"screen-skin",@"running":@(self.running),@"paused":@(self.paused),@"yielding":@(self.yielding),@"yieldReason":self.yieldReason?:@"",
+             @"showInScreenshots":@(self.showInScreenshots),@"panelCursor":@(self.panelCursor!=nil),
              @"remoteReason":self.remoteReason?:@"",@"pointerMonitor":@(self.pointerMonitor!=nil),@"backgroundEnabled":@(self.backgroundEnabled),@"covered":@(self.view.hidden),
              @"selection":self.forcedRole?:@"auto",@"performance":[self performance],@"hiddenByUs":@(self.hiddenByUs),
              @"systemCursorVisible":@(cursorVisible()),@"role":self.role?:@"",@"recognized":@(self.recognized),
@@ -596,12 +824,14 @@ static BOOL isSkydive(NSString *bundleID){
              @"frameCount":self.roles[self.role][@"variants"][self.mode][@"frames"]?:@0,
              @"sourceSHA256":self.roles[self.role][@"variants"][self.mode][@"sheets"][pxKey][@"sha256"]?:@"",
              @"framePixelHash":fingerprint((__bridge CGImageRef)self.view.image)?:@"",@"renderedFrames":@(self.renderedFrames),
-             @"pointSize":@(self.pointSize),@"displayPointSize":@(self.panel.frame.size.width),
+             @"pointSize":@(self.pointSize),@"displayPointSize":@(self.panelCursor?self.pointSize:self.panel.frame.size.width),
              @"windowNumber":@(self.panel?self.panel.windowNumber:0),@"windowVisible":@(self.panel.isVisible),
              @"mouseX":@(point.x),@"mouseY":@(point.y),@"windowX":@(self.panel.frame.origin.x),@"windowY":@(self.panel.frame.origin.y)};
 }
 - (NSDictionary *)restore{
     _shake=(CCShake){0};
+    _menuScreen=NSZeroRect;_menuCursorUntil=0;
+    self.windowIDs=nil;self.panelReason=nil;
     self.running=NO; self.paused=NO; self.yielding=NO; self.probingHide=NO; self.yieldReason=nil; self.forcedRole=nil;
     self.remoteReason=nil; self.skydiveUntil=0;
     if(self.pointerMonitor)[NSEvent removeMonitor:self.pointerMonitor];
