@@ -1,4 +1,5 @@
 #import "CCStorage.h"
+@class CCRemoteActivity;
 
 @interface CCSkinEngine : NSObject
 @property(nonatomic,readonly) BOOL available;
@@ -7,6 +8,7 @@
 @property(nonatomic,readonly) BOOL yielding;
 @property(nonatomic,readonly) NSString *remoteReason;
 @property(nonatomic,readonly) NSString *unavailableReason;
+- (instancetype)initWithRemoteActivity:(CCRemoteActivity *)remote;
 - (NSDictionary *)applyMode:(NSString *)mode pointSize:(NSInteger)pointSize;
 - (NSDictionary *)restore;
 - (NSDictionary *)applyPaused:(BOOL)paused;

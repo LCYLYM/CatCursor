@@ -8,20 +8,37 @@
 @interface CCSkinEngine (TestAccess)
 - (void)observePointerSource:(pid_t)pid atTime:(double)now;
 @end
-@interface FixtureRemote : NSObject
+@interface FixtureRemote : CCRemoteActivity
 @property BOOL active;
 @end
 @implementation FixtureRemote
-- (void)invalidate{}
+- (BOOL)refreshAtTime:(double)now{(void)now;return self.active;}
 - (BOOL)activeAtTime:(double)now{(void)now;return self.active;}
 @end
-@interface ProbeSkin : CCSkinEngine
-@property(nonatomic,strong) FixtureRemote *fixture;
+@interface FixtureSamples : CCRemoteActivity
+@property(nonatomic,strong) NSNumber *value;
 @end
-@implementation ProbeSkin
-- (void)refreshRemoteMonitor{[self setValue:self.fixture forKey:@"remote"];}
+@implementation FixtureSamples
+- (NSString *)runningBundle{return nil;}
+- (NSNumber *)readBundle:(NSString *)bundle{(void)bundle;return self.value;}
 @end
-
+static void checkReconnect(void){
+    FixtureSamples *monitor=[FixtureSamples new];
+    monitor.value=@NO;assert(![monitor refreshAtTime:0]);
+    monitor.value=@YES;assert([monitor refreshAtTime:1]);
+    monitor.value=@NO;assert([monitor refreshAtTime:2]);
+    assert([monitor refreshAtTime:5]); // Controller switch, three-second gap.
+    monitor.value=@YES;assert([monitor refreshAtTime:6]);
+    monitor.value=@NO;assert([monitor refreshAtTime:7]);
+    monitor.value=nil;assert([monitor refreshAtTime:12]); // Unknown resets the grace period.
+    monitor.value=@NO;assert([monitor refreshAtTime:13]);
+    assert([monitor refreshAtTime:17.99]);
+    assert(![monitor refreshAtTime:18]);
+    [monitor invalidate];
+    monitor.value=nil;assert([monitor refreshAtTime:19]);
+    [monitor invalidate];
+    puts("PASS controller switches, unavailable samples and stable release");
+}
 static void pump(CCSkinEngine *skin,double duration){
     double end=CCNow()+duration;
     do{@autoreleasepool{
@@ -52,11 +69,13 @@ int main(int argc,const char **argv){@autoreleasepool{
     assert(!matchesUU(@"/Fixture.app",@"/Other.app/Contents/Helpers/UURemoteServer"));
     assert(!matchesUU(@"/Fixture.app",@"/Fixture.app/Contents/MacOS/UURemote"));
     puts("PASS display assertion and helper filters");
+    checkReconnect();
     if(argc==1)return 0;
     if(argc!=2||strcmp(argv[1],"--allow-cursor-changes"))return 64;
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];[NSApp finishLaunching];
     int fd=CCAcquireLock(NULL);if(fd<0)return 73;
-    ProbeSkin *skin=[ProbeSkin new];skin.fixture=[FixtureRemote new];skin.fixture.active=YES;
+    FixtureRemote *fixture=[FixtureRemote new];fixture.active=YES;
+    CCSkinEngine *skin=[[CCSkinEngine alloc]initWithRemoteActivity:fixture];
     NSPanel *blocker=nil;
     BOOL ok=YES;
     @try{
@@ -64,7 +83,7 @@ int main(int argc,const char **argv){@autoreleasepool{
         NSDictionary *r=[skin applyMode:@"full" pointSize:32];
         if(![r[@"ok"] boolValue]){NSLog(@"%@",r[@"message"]);return 3;}
         pump(skin,0.1);ok&=check(skin,"start during UU",NO,@"uu-remote",NO);
-        skin.fixture.active=NO;pump(skin,0.45);
+        fixture.active=NO;pump(skin,0.45);
         ok&=check(skin,"UU ended",YES,@"",NO);
         NSPanel *panel=[skin valueForKey:@"panel"];
         assert(panel.ignoresMouseEvents&&!panel.canBecomeKeyWindow&&panel.worksWhenModal);
@@ -92,14 +111,14 @@ int main(int argc,const char **argv){@autoreleasepool{
         }
         [skin observePointerSource:pid atTime:CCNow()];pump(skin,0.1);
         ok&=check(skin,"Skydive",NO,@"skydive",NO);
-        skin.fixture.active=YES;pump(skin,0.08);
+        fixture.active=YES;pump(skin,0.08);
         ok&=check(skin,"overlap",NO,@"uu-remote",NO);
-        skin.fixture.active=NO;pump(skin,0.08);
+        fixture.active=NO;pump(skin,0.08);
         ok&=check(skin,"Skydive remains",NO,@"skydive",NO);
         [skin setValue:@0 forKey:@"skydiveUntil"];pump(skin,0.45);
         ok&=check(skin,"both ended",YES,@"",NO);
-        [skin applyPaused:YES];skin.fixture.active=YES;pump(skin,0.06);
-        skin.fixture.active=NO;pump(skin,0.06);
+        [skin applyPaused:YES];fixture.active=YES;pump(skin,0.06);
+        fixture.active=NO;pump(skin,0.06);
         ok&=check(skin,"manual pause persists",NO,@"user-paused",NO);
         [skin applyPaused:NO];pump(skin,0.15);
         ok&=check(skin,"resume",YES,@"",NO);

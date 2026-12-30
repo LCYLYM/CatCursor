@@ -2,7 +2,7 @@
 # Offline native build: only Apple's installed command-line tools are needed.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${CC_VERSION:-2.1.1}"
+VERSION="${CC_VERSION:-2.1.2}"
 if [[ "${1:-}" == "--help" ]]; then
   echo 'Usage: Scripts/build.sh   (macOS with installed Apple Command Line Tools)'
   echo 'Optional ARCHS="arm64 x86_64"; SIGN_IDENTITY="-" (local ad-hoc signing).'
@@ -52,7 +52,30 @@ APP="$STAGE/CatCursor.app"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resour
 # Strip debug/local symbols so no build-machine paths or N_OSO entries ever ship.
 /usr/bin/strip -S -x "$APP/Contents/MacOS/CatCursor"
 /bin/cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
-/usr/bin/ditto --norsrc --noextattr "$ROOT/Resources/Theme" "$APP/Contents/Resources/Theme"
+# Package exactly the manifest and its sheets, including builds from a source
+# archive without Git. Never copy adjacent Finder metadata or local drafts.
+/usr/bin/python3 -IB - "$ROOT/Resources/Theme" "$APP/Contents/Resources/Theme" <<'PY'
+import json, shutil, sys
+from pathlib import Path
+source, dest = map(Path, sys.argv[1:])
+dest.mkdir()
+manifest = source / "manifest.json"
+if manifest.is_symlink():
+    raise SystemExit("Invalid theme manifest")
+shutil.copyfile(manifest, dest / manifest.name)
+for role in json.loads(manifest.read_bytes())["roles"]:
+    images = [role["originalSheet"]]
+    for variant in role["variants"].values():
+        images.extend(variant["sheets"].values())
+    for image in images:
+        path = Path(image["file"])
+        if (path.is_absolute() or len(path.parts) != 2 or path.suffix != ".png"
+                or any(p.startswith(".") for p in path.parts)
+                or (source / path).resolve() != source.resolve() / path):
+            raise SystemExit("Invalid theme sheet path")
+        (dest / path.parent).mkdir(exist_ok=True)
+        shutil.copyfile(source / path, dest / path)
+PY
 /usr/bin/ditto --norsrc --noextattr "$ROOT/Resources/Tutorial.json" "$APP/Contents/Resources/Tutorial.json"
 /usr/bin/ditto --norsrc --noextattr "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 /usr/bin/ditto --norsrc --noextattr "$ROOT/Resources/帮助.html" "$APP/Contents/Resources/帮助.html"

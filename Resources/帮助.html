@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CatCursor 2.1 · 使用说明</title><style>body{margin:40px auto;max-width:760px;padding:0 24px;font:15px/1.75 -apple-system,BlinkMacSystemFont,sans-serif;color:#1d1d1f;background:#fafaf8}h1{font-size:28px;margin-bottom:4px}h2{font-size:19px;margin-top:28px}a{color:#0066cc}code{font-size:13px;background:#efefe9;padding:2px 6px;border-radius:4px}pre{background:#efefe9;padding:12px 14px;border-radius:8px;overflow:auto}.card{padding:14px 16px;background:#f0f4ec;border-radius:12px;margin:14px 0}table{width:100%;border-collapse:collapse;margin:12px 0}th,td{border:1px solid #ddddda;padding:8px 10px;text-align:left}</style><body>
-<h1>CatCursor 2.1.0</h1>
+<h1>CatCursor 2.1.2</h1>
 <p>普通的鼠标指针 V1.7 · 原作者 <a href="https://b23.tv/9GbiRGo">happycatdogt</a> · <a href="https://github.com/LCYLYM">改装 by 生鱼安乐</a></p>
 
 <h2>1. 安装与首次打开</h2>
@@ -11,7 +11,7 @@
 <table>
 <tr><th>模式</th><th>特点</th><th>适合场景</th></tr>
 <tr><td><b>完整全帧（默认）</b></td><td>播放 V1.7 全部 1,128 帧原速 30 fps 动画，支持“固定单只猫”全桌面常驻；内置边缘不卡位、不入截图、安全输入与截图自动让位机制。</td><td>日常流畅体验全部原作猫猫动画，或固定使用自己最喜欢的单只猫。</td></tr>
-<tr><td><b>稳定原生</b></td><td>直接注册到 macOS 原生光标系统（29 槽位）；零悬浮窗、零隐藏真光标、极低占用；采用运动感知优化清晰 24 帧并支持唤醒/切屏自愈。</td><td>频繁使用远程控制（UU 远程/ToDesk/向日葵等）、特殊截图或多屏重度拖拽时追求原厂级兼容。</td></tr>
+<tr><td><b>稳定原生</b></td><td>直接注册到 macOS 原生光标系统（29 槽位）；零悬浮窗、零隐藏真光标、极低占用；采用运动感知优化清晰 24 帧并支持唤醒/切屏自愈。</td><td>使用特殊截图工具、经常跨屏拖拽或希望避免悬浮窗。</td></tr>
 </table>
 
 <h2>3. 快速上手</h2>
@@ -25,7 +25,9 @@
 <b>随时暂停与还原：</b>遇到特殊远控或游戏可在主面板或菜单栏点 <b>暂停让位</b> 临时切回系统光标；点 <b>恢复原指针</b> 或按全局快捷键 <b>⌃⌥⌘R</b> 立即还原；按 <b>⌘Q</b> 恢复并退出。
 </div>
 
-<p>完整全帧模式检测到 UU 被控服务请求保持显示器唤醒时，会暂时交还系统指针，菜单栏显示“正在为 UU 远程让位”。请求结束后自动恢复。电脑和手机连接都可能触发，手动暂停会一直保留。如果远程连接时没触发，可切换到稳定原生，或用 ⌃⌥⌘R 恢复系统指针。</p>
+<p><b>UU 远程控制期间</b>，两种模式检测到 UU 被控服务请求保持显示器唤醒，都会交还系统指针。菜单栏显示“正在为 UU 远程让位”。电脑和手机连接都可能触发。</p>
+<p>信号消失至少 5 秒并再次确认后，已保留的设置会自动恢复。手动暂停仍需手动继续。试用被中断时，请在远程结束后重新启用。点击“恢复系统指针”可取消自动恢复。</p>
+<p>检测可能漏掉部分连接。看不到鼠标时，可让被控 Mac 收到 <b>⌃⌥⌘R</b>，或在菜单栏还原。如果仍能点击但看不见鼠标，可在支持该选项的 UU 主控端尝试“外设 → 鼠标 → 鼠标模式 → 使用被控端鼠标”。显示可能稍有延迟。</p>
 <p>识别到 Skydive 发出的全局鼠标操作时，完整全帧会自动让位约 3 秒。连续操作会延长让位。若同时检测到 UU，需等两者都结束。直接发给目标应用的操作可能不会触发让位。应用只判断鼠标事件来源，不记录操作内容。</p>
 <p>弹窗完全遮挡猫猫时，程序会尝试重新置前。若仍被遮挡，会暂时交还系统指针，移开后恢复。</p>
 

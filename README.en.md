@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Source 2.1.1" src="https://img.shields.io/badge/source-2.1.1-61733c?style=flat-square">
+  <img alt="Source 2.1.2" src="https://img.shields.io/badge/source-2.1.2-61733c?style=flat-square">
   <img alt="macOS" src="https://img.shields.io/badge/platform-macOS-34382e?style=flat-square">
   <a href="LICENSE-CODE.txt"><img alt="Code license MIT" src="https://img.shields.io/badge/code-MIT-61733c?style=flat-square"></a>
 </p>
@@ -29,7 +29,7 @@
 CatCursor 2.1 brings [happycatdogt](https://b23.tv/9GbiRGo)'s **V1.7** cursor pack (17 roles, 1,128 frames, animated diagonal resize pointers, and updated hotspots) to macOS.
 
 - **Full-Frame Skin mode (default)**: Plays all 1,128 frames at full 30 fps and allows pinning any single cat desktop-wide, hardened with unconstrained edge tracking, Dock/app-switch cursor retention, automatic conflict yielding on secure input or screenshots, and one-click pause.
-- **Stable Native mode**: Registers 29 active system cursor slots directly with macOS WindowServer without hiding the real cursor or floating an overlay window—resilient during screenshots, window-edge resizing, multi-display transitions, and remote desktop control. Uses motion-aware crisp 24-frame sampling.
+- **Stable Native mode**: Registers 29 active system cursor slots directly with macOS WindowServer without hiding the system pointer or drawing an overlay. Restores the original cursors when a UU Remote session is detected. Uses motion-aware crisp 24-frame sampling.
 - **Reversible by design**: 20-second confirmation trial, atomic backup journal, independent crash-recovery guardian, global restore shortcut (`⌃⌥⌘R`), and optional login autostart.
 
 <img src="Docs/media/gallery.png" alt="All 17 cat cursor roles and frame counts" width="100%">
@@ -39,17 +39,23 @@ CatCursor 2.1 brings [happycatdogt](https://b23.tv/9GbiRGo)'s **V1.7** cursor pa
 | Mode | Characteristics | Best For |
 | :-- | :-- | :-- |
 | **Full-Frame Skin (default)** | Full 30 fps (all 1,128 frames), single-cat pinning, automatic yield on secure input or screenshots | Full original animation fidelity or pinning a single favorite cat |
-| **Stable Native** | Hardware cursor plane (29 slots), zero overlay, near-zero idle CPU, motion-aware 24-frame optimization, display/wake self-healing | Remote control apps, strict screenshot tools, zero-overlay stability |
+| **Stable Native** | Hardware cursor plane (29 slots), zero overlay, near-zero idle CPU, motion-aware 24-frame optimization, display/wake self-healing | Screenshot tools, multi-display dragging, avoiding overlays |
 
 **Source version 2.1.1** checks that the old overlay has left the onscreen window list before enabling Stable Native. This fixes a stale second cat after a mode switch. Full-Frame checks less often at rest, and the preview timer stops when the panel is hidden.
 
 Full-Frame retries ordering when macOS reports complete occlusion. If the cat remains covered, the system pointer takes over until the overlay is visible again. Protected dialogs may display the system arrow.
 
-Full-Frame also yields while UU Remote’s server holds a display wake assertion or for about three seconds after a global mouse event attributed to Skydive. This may affect both desktop and mobile sessions. Both signals must clear before automatic resumption. Manual pause stays in effect. If detection misses a session, use ⌃⌥⌘R to restore the system pointer or choose Stable Native.
+### UU Remote and Skydive
+
+Starting in **2.1.2**, both modes yield when UU Remote’s server holds a display wake assertion. Stable Native restores the original cursors. Full-Frame withdraws its overlay and releases its cursor hide. The menu bar shows the reason. Both desktop and mobile connections can trigger this behavior.
+
+CatCursor waits at least five seconds and checks again before resuming confirmed settings. Manual pause stays in effect. Interrupted trials require a new activation. Restoring the system pointer cancels automatic resumption.
+
+Full-Frame also yields for about three seconds after the last global mouse event attributed to Skydive. Both signals must clear before it resumes. Detection is indirect and can miss sessions. Use ⌃⌥⌘R on the controlled Mac to restore the system pointer.
 
 ## Download
 
-The packages below are for version 2.1.0. Build from source for the 2.1.1 fixes.
+The packages below are for version 2.1.0. Build from source for the 2.1.2 fixes.
 
 | Your Mac | Package | Minimum Build Target |
 | :-- | :-- | :-- |

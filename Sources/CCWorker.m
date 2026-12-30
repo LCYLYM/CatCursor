@@ -1,5 +1,6 @@
 #import "CCWorker.h"
 #import "CCNativeEngine.h"
+#import "CCRemoteActivity.h"
 #import "CCSafety.h"
 #import "CCSkinEngine.h"
 #include <poll.h>
@@ -78,6 +79,27 @@ static NSDictionary *restoreBoth(CCNativeEngine *native,CCSkinEngine *skin){
     if(![sr[@"ok"] boolValue])return sr;
     return @{@"ok":@YES,@"message":@"已恢复系统默认指针。"};
 }
+// A confirmed session can be active while its native slots are temporarily
+// restored. Keep user pause independent from UU, and only write on transitions.
+static NSDictionary *syncNative(CCNativeEngine *native,CCRemoteActivity *monitor,BOOL paused,
+                                NSString *mode,NSInteger size,BOOL *yielding,BOOL refresh){
+    BOOL busy=refresh?[monitor refreshAtTime:CCNow()]:[monitor activeAtTime:CCNow()];
+    *yielding=busy;
+    if(paused||busy)return native.running?[native restore]:nil;
+    if(native.running)return nil;
+    NSDictionary *result=[native applyMode:mode pointSize:size monitor:monitor];
+    if([result[@"code"] isEqual:@"uu-remote"]){*yielding=YES;return nil;}
+    return result;
+}
+static void emitDeferred(void){
+    emit(@"deferred",@{@"ok":@NO,@"reason":@"uu-remote",@"message":@"正在为 UU 远程让位，未开始试用。"});
+}
+static void emitHandoffFailure(NSDictionary *result,CCRemoteActivity *monitor){
+    [monitor invalidate];
+    NSMutableDictionary *info=[result mutableCopy];
+    info[@"automaticStopped"]=@YES;
+    emit(@"error",info);
+}
 static int runWorker(BOOL nativeOnly){
     initializeAgent();signal(SIGTERM,requestStop);signal(SIGINT,requestStop);signal(SIGHUP,requestStop);
     NSError *error=nil;int lock=CCAcquireLock(&error);if(lock<0){emit(@"fatal",@{@"ok":@NO,@"message":error.localizedDescription});return 73;}
@@ -85,8 +107,10 @@ static int runWorker(BOOL nativeOnly){
     if(!spawnGuardian(&guardian,&lease)){emit(@"fatal",@{@"ok":@NO,@"message":@"独立恢复进程未就绪，已拒绝启动。"});close(lock);return 1;}
     CCNativeEngine *native=[CCNativeEngine new];
     NSDictionary *initial=[native restore];
-    CCSkinEngine *skin=nativeOnly?nil:[CCSkinEngine new];
-    if(skin){[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];[NSApp finishLaunching];}
+    CCRemoteActivity *monitor=[CCRemoteActivity new];
+    CCSkinEngine *skin=nativeOnly?nil:[[CCSkinEngine alloc]initWithRemoteActivity:monitor];
+    if(skin)[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    [NSApp finishLaunching];
     if(![initial[@"ok"] boolValue]){emit(@"fatal",initial);close(lock);[lease.fileHandleForWriting closeFile];return 1;}
     NSDictionary *assets=CCValidateAssets();
     if(![assets[@"ok"] boolValue]){emit(@"fatal",@{@"ok":@NO,@"message":@"内置素材验证失败，未修改指针。",@"details":assets});close(lock);[lease.fileHandleForWriting closeFile];return 1;}
@@ -96,7 +120,8 @@ static int runWorker(BOOL nativeOnly){
                     @"message":readyOK?@"就绪":[native unavailableReason],@"assets":assets});
     NSMutableData *buffer=[NSMutableData data];
     BOOL inputClosed=NO,finish=NO,usingNative=nativeOnly,nativePaused=NO;
-    NSString *pausedMode=nil; NSInteger pausedSize=32;
+    BOOL nativeYielding=NO,waitingForUU=NO;
+    NSString *nativeMode=nil; NSInteger nativeSize=32;
     NSString *reportedRemote=@"";
     double lastGuard=0;
     while(!finish&&!stopRequested){
@@ -110,13 +135,16 @@ static int runWorker(BOOL nativeOnly){
             }
             struct pollfd p={STDIN_FILENO,POLLIN|POLLHUP|POLLERR,0};
             int polled=poll(&p,1,skin&&!usingNative?[skin pollMilliseconds]:250);
-            if(skin&&!usingNative){
+            // Native mode must drain workspace launch/quit and wake notifications too.
+            if(polled>0||waitingForUU||state.phase==CC_TRIAL||state.phase==CC_ACTIVE){
                 NSEvent *event; int drained=0;
                 // Bound per-tick event drain so high-frequency drag storms cannot starve GUI heartbeats.
                 while(drained++<32&&(event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES]))
                     [NSApp sendEvent:event];
+            }
+            if(skin&&!usingNative&&(state.phase==CC_TRIAL||state.phase==CC_ACTIVE)){
                 [skin tick];
-                if(!skin.running&&(state.phase==CC_TRIAL||state.phase==CC_ACTIVE)){
+                if(!skin.running){
                     state.phase=CC_FAILED; emit(@"error",@{@"ok":@NO,@"message":@"皮肤显示中断，已尝试恢复系统指针。"});
                 }
             }
@@ -129,13 +157,30 @@ static int runWorker(BOOL nativeOnly){
             if(buffer.length>65536){inputClosed=YES;CCLog(@"Oversized IPC message rejected.");}
             CCDecision decision=cc_session_tick(&state,CCNow(),inputClosed);
             if(decision!=CC_CONTINUE){
-                nativePaused=NO;
+                nativePaused=nativeYielding=waitingForUU=NO; reportedRemote=@"";
+                [monitor invalidate];
                 NSDictionary *r=restoreBoth(native,skin);
                 state.phase=[r[@"ok"] boolValue]?CC_IDLE:CC_FAILED;
                 NSMutableDictionary *info=[r mutableCopy]; info[@"reason"]=@(decision); emit(@"restored",info);
                 if(decision==CC_ROLLBACK_DISCONNECTED||decision==CC_ROLLBACK_HEARTBEAT)finish=YES;
             }
             if(inputClosed){finish=YES;continue;}
+            if(waitingForUU&&![monitor activeAtTime:CCNow()]){
+                waitingForUU=NO;
+                [monitor invalidate];
+            }
+            // Cancel unseen trials. The GUI may retry already confirmed settings
+            // after the signal clears, never an unconfirmed manual activation.
+            if(state.phase==CC_TRIAL&&[monitor activeAtTime:CCNow()]){
+                NSDictionary *r=restoreBoth(native,skin);
+                nativePaused=nativeYielding=NO;
+                if([r[@"ok"] boolValue]){
+                    state.phase=CC_IDLE;waitingForUU=YES;reportedRemote=@"uu-remote";emitDeferred();
+                }else{
+                    state.phase=CC_FAILED;reportedRemote=@"";
+                    emitHandoffFailure(r,monitor);
+                }
+            }
             while(!finish){
                 const void *nl=memchr(buffer.bytes,'\n',buffer.length); if(!nl)break;
                 NSUInteger count=(const char*)nl-(const char*)buffer.bytes;
@@ -148,7 +193,7 @@ static int runWorker(BOOL nativeOnly){
                 NSString *cmd=request[@"cmd"]; now=CCNow();
                 if([cmd isEqualToString:@"ping"]){
                     state.ui_heartbeat=now;
-                    NSString *remote=usingNative?@"":(skin.remoteReason?:@"");
+                    NSString *remote=waitingForUU||nativeYielding?@"uu-remote":(skin.remoteReason?:@"");
                     if([request[@"reportRemote"] boolValue]&&![remote isEqual:reportedRemote]){
                         reportedRemote=remote;
                         emit(@"remote",@{@"reason":remote});
@@ -162,21 +207,22 @@ static int runWorker(BOOL nativeOnly){
                 if([cmd isEqualToString:@"status"]){
                     NSMutableDictionary *st=[(usingNative?[native status]:[skin status]) mutableCopy];
                     if(usingNative)st[@"paused"]=@(nativePaused);
+                    st[@"remoteReason"]=waitingForUU||nativeYielding?@"uu-remote":(skin.remoteReason?:@"");
                     emit(@"status",st);continue;
                 }
                 if([cmd isEqualToString:@"pause"]||[cmd isEqualToString:@"resume"]){
                     BOOL wantPause=[cmd isEqualToString:@"pause"];
                     if(state.phase!=CC_ACTIVE&&state.phase!=CC_TRIAL){emit(@"paused",@{@"ok":@YES,@"paused":@NO});continue;}
                     if(usingNative){
-                        if(wantPause&&!nativePaused){
-                            pausedMode=native.status[@"mode"]; pausedSize=[native.status[@"pointSize"] integerValue]?:32;
-                            NSDictionary *r=[native restore]; nativePaused=[r[@"ok"] boolValue];
-                            emit(@"paused",@{@"ok":r[@"ok"],@"paused":@(nativePaused),@"backend":@"native",@"message":nativePaused?@"已临时暂停，恢复原指针":(r[@"message"]?:@"暂停失败")});
-                        }else if(!wantPause&&nativePaused){
-                            NSDictionary *r=[native applyMode:pausedMode?:@"smooth" pointSize:pausedSize];
-                            nativePaused=![r[@"ok"] boolValue];
-                            emit(@"paused",@{@"ok":r[@"ok"],@"paused":@(nativePaused),@"backend":@"native",@"message":!nativePaused?@"已恢复猫猫指针":(r[@"message"]?:@"恢复失败")});
-                        }else emit(@"paused",@{@"ok":@YES,@"paused":@(nativePaused),@"backend":@"native"});
+                        NSDictionary *r=syncNative(native,monitor,wantPause,nativeMode,nativeSize,&nativeYielding,YES);
+                        BOOL ok=!r||[r[@"ok"] boolValue];
+                        if(!ok&&wantPause){
+                            state.phase=CC_FAILED;nativeYielding=NO;reportedRemote=@"";
+                            emitHandoffFailure(r,monitor);continue;
+                        }
+                        if(ok)nativePaused=wantPause;
+                        emit(@"paused",@{@"ok":@(ok),@"paused":@(nativePaused),@"backend":@"native",
+                             @"message":ok?@"":(r[@"message"]?:@"指针切换未完成")});
                     }else if(skin){
                         NSDictionary *r=[skin applyPaused:wantPause];
                         emit(@"paused",@{@"ok":r[@"ok"],@"paused":r[@"paused"],@"backend":@"screen-skin",@"message":![r[@"ok"] boolValue]?@"指针尚未释放，正在重试":(wantPause?@"已临时暂停，恢复原指针":@"已恢复猫猫指针")});
@@ -184,12 +230,13 @@ static int runWorker(BOOL nativeOnly){
                     continue;
                 }
                 if([cmd isEqualToString:@"reapply"]){
-                    if(usingNative&&state.phase==CC_ACTIVE&&!nativePaused){emit(@"reapplied",[native reapplyIfNeeded]);}
+                    if(usingNative&&state.phase==CC_ACTIVE&&!nativePaused&&native.running&&![monitor refreshAtTime:now])
+                        emit(@"reapplied",[native reapplyIfNeeded]);
                     else emit(@"reapplied",@{@"ok":@YES,@"reapplied":@NO});
                     continue;
                 }
                 if([cmd isEqualToString:@"activate"]){
-                    state.phase=CC_RECOVERING; nativePaused=NO;
+                    state.phase=CC_RECOVERING; nativePaused=nativeYielding=waitingForUU=NO; reportedRemote=@"";
                     NSDictionary *r=restoreBoth(native,skin);
                     if(![r[@"ok"] boolValue]){state.phase=CC_FAILED;emit(@"error",r);continue;}
                     state.phase=CC_IDLE;
@@ -200,8 +247,12 @@ static int runWorker(BOOL nativeOnly){
                     BOOL wantNative=nativeOnly||[reqBackend isEqual:@"native"];
                     if(!nativeOnly&&[reqBackend isEqual:@"skin"])wantNative=NO;
                     usingNative=wantNative;
+                    if([monitor refreshAtTime:CCNow()]){
+                        waitingForUU=YES;reportedRemote=@"uu-remote";emitDeferred();continue;
+                    }
                     if(wantNative){
-                        r=[native applyMode:request[@"mode"] pointSize:[request[@"size"] integerValue]];
+                        nativeMode=request[@"mode"];nativeSize=[request[@"size"] integerValue];
+                        r=[native applyMode:nativeMode pointSize:nativeSize monitor:monitor];
                     }else{
                         r=[skin applyMode:request[@"mode"] pointSize:[request[@"size"] integerValue]];
                         if([r[@"ok"] boolValue]&&request[@"role"]){
@@ -210,29 +261,48 @@ static int runWorker(BOOL nativeOnly){
                             }
                         }
                     }
+                    if([r[@"code"] isEqual:@"uu-remote"]||([r[@"ok"] boolValue]&&[skin.remoteReason isEqual:@"uu-remote"])){
+                        NSDictionary *restored=restoreBoth(native,skin);
+                        if(![restored[@"ok"] boolValue]){state.phase=CC_FAILED;emit(@"error",restored);continue;}
+                        waitingForUU=YES;reportedRemote=@"uu-remote";emitDeferred();continue;
+                    }
                     if([r[@"ok"] boolValue]){
                         cc_session_begin(&state,CCNow());
                         NSMutableDictionary *out=[r mutableCopy]; out[@"deadline"]=@(state.trial_deadline);
                         emit(@"trial",out);
                     }else{
+                        [monitor invalidate];
                         NSError *readError=nil; NSDictionary *pending=CCReadJournal(&readError);
                         state.phase=(pending||readError)?CC_FAILED:CC_IDLE;
                         emit(@"error",r);
                     }
                 }else if([cmd isEqualToString:@"confirm"]){
+                    if(waitingForUU){emitDeferred();continue;}
                     if(cc_session_confirm(&state,now))
                         emit(@"active",@{@"ok":@YES,@"backend":usingNative?@"native":@"screen-skin",@"message":@"猫猫指针已启用"});
                     else emit(@"error",@{@"ok":@NO,@"message":@"试用已超时，未保留；请重新启用。"});
                 }else if([cmd isEqualToString:@"restore"]||[cmd isEqualToString:@"stop"]){
-                    state.phase=CC_RECOVERING; nativePaused=NO;
+                    [monitor invalidate];
+                    state.phase=CC_RECOVERING; nativePaused=nativeYielding=waitingForUU=NO; reportedRemote=@"";
                     NSDictionary *r=restoreBoth(native,skin);
                     state.phase=[r[@"ok"] boolValue]?CC_IDLE:CC_FAILED;
                     if([cmd isEqualToString:@"stop"]&&[r[@"ok"] boolValue]){emit(@"stopped",r);finish=YES;}
                     else emit(@"restored",r);
                 }else emit(@"error",@{@"ok":@NO,@"message":@"未知命令。"});
             }
+            // Consume stop/restore, expired leases and manual pause before any
+            // automatic re-registration. A failed transition is not retried in a loop.
+            if(!finish&&!stopRequested&&usingNative&&state.phase==CC_ACTIVE){
+                NSDictionary *r=syncNative(native,monitor,nativePaused,nativeMode,nativeSize,&nativeYielding,NO);
+                if(r&&![r[@"ok"] boolValue]){
+                    nativeYielding=NO;reportedRemote=@"";
+                    state.phase=CC_FAILED;
+                    emitHandoffFailure(r,monitor);
+                }
+            }
         }
     }
+    [monitor invalidate];
     NSDictionary *final=restoreBoth(native,skin);
     if(![final[@"ok"] boolValue])emit(@"fatal",final);
     close(lock); [lease.fileHandleForWriting closeFile];

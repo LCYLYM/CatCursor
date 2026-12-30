@@ -62,6 +62,13 @@ def audit_git(patterns: list[tuple[str, re.Pattern[bytes]]], findings: list[str]
 
 
 def audit_app(app: Path, patterns: list[tuple[str, re.Pattern[bytes]]], findings: list[str]) -> None:
+    for entry in app.rglob("*"):
+        relative = entry.relative_to(app)
+        if (entry.is_symlink() or entry.name.startswith(".") or
+                entry.name in {"events.jsonl", "active-session.plist", "last-restored.plist", "session-settings.plist"}):
+            findings.append(f"[app-junk] {app.name} contains {relative}")
+        elif entry.is_file():
+            scan_bytes(f"app:{relative}", entry.read_bytes(), patterns, findings)
     binary = app / "Contents/MacOS/CatCursor"
     if not binary.is_file():
         findings.append(f"[missing-binary] {binary}")

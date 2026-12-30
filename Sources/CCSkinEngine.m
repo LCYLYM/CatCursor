@@ -25,7 +25,7 @@ static BOOL cursorVisible(void){
 }
 
 // AppKit may defer window removal until the next event loop iteration.
-// Native mode stops pumping AppKit, so verify the old window before handoff.
+// Verify the old window before handing off to the slower native event loop.
 static BOOL windowRemoved(CGWindowID number){
     CFArrayRef windows=CGWindowListCreate(kCGWindowListOptionOnScreenOnly,kCGNullWindowID);
     if(!windows)return NO;
@@ -105,9 +105,11 @@ static BOOL isScreenshotApp(NSRunningApplication *a){
 }
 - (BOOL)available{return YES;}
 - (NSString *)unavailableReason{return @"";}
-- (instancetype)init{
+- (instancetype)init{return [self initWithRemoteActivity:[CCRemoteActivity new]];}
+- (instancetype)initWithRemoteActivity:(CCRemoteActivity *)remote{
     self=[super init];
     if(self){
+        self.remote=remote;
         self.templates=[NSMutableDictionary dictionary]; self.frame=-1;
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(screenChanged:) name:NSApplicationDidChangeScreenParametersNotification object:nil];
         NSNotificationCenter *wc=NSWorkspace.sharedWorkspace.notificationCenter;
@@ -155,25 +157,14 @@ static BOOL isSkydive(NSString *bundleID){
     }];
     if(!self.pointerMonitor)CCLog(@"Skydive 鼠标来源检测不可用，可手动暂停让位。");
 }
-- (void)refreshRemoteMonitor{
-    [self.remote invalidate]; self.remote=nil;
-    for(NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.netease.uuremote"]){
-        if(!app.terminated&&app.bundleURL.path.length){
-            self.remote=[[CCRemoteActivity alloc]initWithBundlePath:app.bundleURL.path];
-            break;
-        }
-    }
-}
 - (void)workspaceAppLaunched:(NSNotification *)n{
     NSRunningApplication *app=n.userInfo[NSWorkspaceApplicationKey];
     if(self.running&&isSkydive(app.bundleIdentifier))[self refreshPointerMonitor];
-    if(self.running&&[app.bundleIdentifier isEqual:@"com.netease.uuremote"])[self refreshRemoteMonitor];
     if(isScreenshotApp(app))self.externalScreenshot=YES;
 }
 - (void)workspaceAppTerminated:(NSNotification *)n{
     NSRunningApplication *app=n.userInfo[NSWorkspaceApplicationKey];
     if(self.running&&isSkydive(app.bundleIdentifier))[self refreshPointerMonitor];
-    if(self.running&&[app.bundleIdentifier isEqual:@"com.netease.uuremote"])[self refreshRemoteMonitor];
     if(isScreenshotApp(app)){
         BOOL stillRunning=NO;
         for(NSRunningApplication *a in NSWorkspace.sharedWorkspace.runningApplications)
@@ -191,7 +182,7 @@ static BOOL isSkydive(NSString *bundleID){
     // can reset WindowServer cursor visibility or panel ordering. Clear any transient
     // external-override cooldown immediately so the cat cursor resumes on the foreground app.
     if(!self.running)return;
-    if([n.name isEqual:NSWorkspaceDidWakeNotification]){[self refreshRemoteMonitor];[self refreshPointerMonitor];}
+    if([n.name isEqual:NSWorkspaceDidWakeNotification])[self refreshPointerMonitor];
     self.needsBackgroundRefresh=YES;
     self.lastOrderFront=0;
     if(self.yielding&&[self.yieldReason isEqual:@"external-override"]){
@@ -302,6 +293,7 @@ static BOOL isSkydive(NSString *bundleID){
     self.paused=paused;
     if(paused){self.remoteReason=nil;[self enterYield:@"user-paused" until:0];}
     else{
+        [self.remote refreshAtTime:CCNow()];
         self.yielding=NO; self.yieldReason=nil; self.yieldUntil=0;
         self.probingHide=NO; self.consecutiveVisible=0; self.yieldStreak=0;
         self.needsBackgroundRefresh=YES; self.lastOrderFront=0;
@@ -344,7 +336,7 @@ static BOOL isSkydive(NSString *bundleID){
     self.panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
     self.panel.hidesOnDeactivate=NO; self.panel.canHide=NO; self.panel.releasedWhenClosed=NO;
     self.view=[[CCSkinView alloc]initWithFrame:NSMakeRect(0,0,pointSize,pointSize)]; self.panel.contentView=self.view;
-    [self refreshRemoteMonitor]; [self refreshPointerMonitor];
+    [self.remote refreshAtTime:CCNow()]; [self refreshPointerMonitor];
     self.running=YES; self.paused=NO; self.yielding=NO; self.probingHide=NO; self.yieldReason=nil; self.yieldUntil=0; self.yieldEnteredAt=0;
     self.consecutiveVisible=0; self.yieldStreak=0; self.hasHiddenOnce=NO; self.lastHideTime=0; self.lastShowTime=0;
     self.lastOrderFront=0; self.needsBackgroundRefresh=YES; self.coveredSince=0;
@@ -572,7 +564,7 @@ static BOOL isSkydive(NSString *bundleID){
 }
 - (NSDictionary *)restore{
     self.running=NO; self.paused=NO; self.yielding=NO; self.probingHide=NO; self.yieldReason=nil; self.forcedRole=nil;
-    [self.remote invalidate]; self.remote=nil; self.remoteReason=nil; self.skydiveUntil=0;
+    self.remoteReason=nil; self.skydiveUntil=0;
     if(self.pointerMonitor)[NSEvent removeMonitor:self.pointerMonitor];
     self.pointerMonitor=nil; self.controllers=nil;
     if(![self releaseControl])return @{@"ok":@NO,@"message":@"指针控制释放失败，恢复进程将继续处理。"};

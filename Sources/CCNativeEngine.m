@@ -1,4 +1,5 @@
 #import "CCNativeEngine.h"
+#import "CCRemoteActivity.h"
 #import "CCSafety.h"
 #import <ImageIO/ImageIO.h>
 #include <dlfcn.h>
@@ -271,7 +272,7 @@ static int clearJournal(void *v){
     if(_api.setSys)_api.setSys(cid,0);
     if(_api.setCore)_api.setCore(cid,0);
 }
-- (NSDictionary *)applyMode:(NSString *)mode pointSize:(NSInteger)pointSize{
+- (NSDictionary *)applyMode:(NSString *)mode pointSize:(NSInteger)pointSize monitor:(CCRemoteActivity *)monitor{
     [self.operationErrors removeAllObjects]; NSError *error=nil;
     if(!self.available)return @{@"ok":@NO,@"message":self.unavailableReason};
     NSOperatingSystemVersion os=NSProcessInfo.processInfo.operatingSystemVersion;
@@ -298,9 +299,9 @@ static int clearJournal(void *v){
         NSMutableArray *imageData=[NSMutableArray array];
         for(NSNumber *scale in @[@1,@2]){
             CGImageRef strip=CCLoadVariantStrip(role,mode,(size_t)(pointSize*scale.integerValue),&error);
-            if(!strip){[self showArrow];return @{@"ok":@NO,@"message":error.localizedDescription?:@"缺少素材；未修改指针。"};}
+            if(!strip)return @{@"ok":@NO,@"message":error.localizedDescription?:@"缺少素材；未修改指针。"};
             NSData *pngData=CCEncodePNG(strip); CGImageRelease(strip);
-            if(!pngData){[self showArrow];return @{@"ok":@NO,@"message":@"素材编码失败；未修改指针。"};}
+            if(!pngData)return @{@"ok":@NO,@"message":@"素材编码失败；未修改指针。"};
             [imageData addObject:pngData];
         }
         NSArray *repHashes=imageHashes(imageData);
@@ -328,15 +329,17 @@ static int clearJournal(void *v){
             NSDictionary *replacement=@{@"id":name,@"width":@(pointSize),@"height":@(pointSize),
                 @"x":@([role[@"hotspotX"] doubleValue]*pointSize),@"y":@([role[@"hotspotY"] doubleValue]*pointSize),
                 @"frames":variant[@"frames"],@"seconds":variant[@"secondsPerFrame"],@"images":imageData,@"pixelHashes":repHashes?:@[]};
-            if(!validEntry(replacement)){[self showArrow];return @{@"ok":@NO,@"message":@"指针参数校验失败。"};}
+            if(!validEntry(replacement))return @{@"ok":@NO,@"message":@"指针参数校验失败。"};
             if(isPrimaryArrow(name)){[originals insertObject:base atIndex:0];[replacements insertObject:replacement atIndex:0];}
             else{[originals addObject:base];[replacements addObject:replacement];}
         }
     }
     if(originals.count==0||!isPrimaryArrow(originals[0][@"id"])||originals.count>CC_MAX_SLOTS){
-        [self showArrow];
         return @{@"ok":@NO,@"message":@"无法可靠备份主箭头，已拒绝原生启用；可切换到完整全帧模式。",@"skipped":skipped};
     }
+    // Preparing the artwork and snapshot takes time. A connection can begin
+    // after the worker's initial check. Recheck before the first write.
+    if([monitor refreshAtTime:CCNow()])return @{@"ok":@NO,@"code":@"uu-remote",@"message":@"正在为 UU 远程让位，未更改指针。"};
     __attribute__((objc_precise_lifetime)) NSDictionary *journal=@{@"schema":@2,@"session":identity,@"token":NSUUID.UUID.UUIDString,
         @"created":NSDate.date,@"mode":mode,@"pointSize":@(pointSize),@"originals":originals};
     NSMutableArray *applied=[NSMutableArray array];

@@ -294,7 +294,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.heartbeat=[NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t){
         (void)t; CCAppController *s=weakSelf; if(!s)return;
         if(s.worker.isRunning)[s send:@{@"cmd":@"ping",@"reportRemote":@YES}];
-        if(!s.closing&&!s.suspended&&!s.paused&&[s.confirmedSettings[@"enabled"] boolValue]&&
+        if(!s.closing&&!s.suspended&&!s.paused&&!s.remoteReason.length&&[s.confirmedSettings[@"enabled"] boolValue]&&
            CCNow()>=s.nextRetry&&!s.busy&&!s.active&&!s.trial&&s.retryCount<3){
             s.nextRetry=CCNow()+10; s.retryCount++;
             if(!s.worker.isRunning)[s launchWorker:nil];
@@ -589,7 +589,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.pinButton.image=sfIcon(self.fixedRole?@"pin.fill":@"pin",11,NSFontWeightMedium);
     self.pinButton.contentTintColor=self.fixedRole?NSColor.controlAccentColor:NSColor.secondaryLabelColor;
     self.modeHint.stringValue=self.staticDebug?@"静态首帧 · 排查模式":
-        (isSkin?@"30fps 原作全帧 · 可固定单只猫":@"截图 · 拖拉 · 远程稳定");
+        (isSkin?@"30fps 原作全帧 · 可固定单只猫":@"无悬浮窗 · UU 远程自动让位");
     for(NSUInteger i=0;i<self.roleButtons.count;i++){
         NSButton *b=self.roleButtons[i];
         BOOL sel=((NSInteger)i==idx);
@@ -679,18 +679,26 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.primaryButton.imagePosition=NSImageLeft;
     self.secondaryButton.imagePosition=NSImageLeft;
 
-    BOOL remote=self.remoteReason.length&&[self.runningBackend isEqual:@"skin"]&&!self.paused;
+    BOOL remote=self.remoteReason.length&&!self.paused;
+    BOOL waiting=remote&&!self.active&&!self.trial;
+    if(waiting){
+        self.primaryButton.title=@"UU 远程让位中";
+        self.primaryButton.enabled=NO;
+        self.secondaryButton.hidden=![self.confirmedSettings[@"enabled"] boolValue];
+        self.secondaryButton.title=@"保持系统指针";
+        self.secondaryButton.enabled=self.worker.isRunning&&interactive;
+    }
     self.statusItem.button.image=menuBarCatIcon(self.active||self.trial,self.paused||remote);
     NSString *modeText=[self.runningBackend isEqual:@"skin"]?@"完整全帧":@"稳定原生";
     if(self.active){
         self.menuStatusItem.title=self.paused?[NSString stringWithFormat:@"%@ · 已暂停",modeText]:[NSString stringWithFormat:@"%@ · %ld pt 运行中",modeText,(long)self.runningSize];
-        if(remote)self.menuStatusItem.title=[self.remoteReason isEqual:@"skydive"]?@"完整全帧 · 正在为 Skydive 让位":@"完整全帧 · 正在为 UU 远程让位";
+        if(remote)self.menuStatusItem.title=[NSString stringWithFormat:@"%@ · 正在为 %@ 让位",modeText,[self.remoteReason isEqual:@"skydive"]?@"Skydive":@"UU 远程"];
         self.menuPauseItem.hidden=NO;
         self.menuPauseItem.title=self.paused?@"继续猫猫指针":@"暂停让位（截图/远程）";
     }else if(self.trial){
         self.menuStatusItem.title=@"试用倒计时中"; self.menuPauseItem.hidden=YES;
     }else{
-        self.menuStatusItem.title=@"未启用"; self.menuPauseItem.hidden=YES;
+        self.menuStatusItem.title=waiting?@"正在为 UU 远程让位":@"未启用"; self.menuPauseItem.hidden=YES;
     }
     self.menuRestoreItem.enabled=self.worker.isRunning&&!self.closing;
 }
@@ -762,7 +770,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
         int exitStatus=t.terminationStatus;
         dispatch_async(dispatch_get_main_queue(),^{
             CCAppController *s=weakSelf; if(!s||s.worker!=t)return;
-            s.ready=NO; s.busy=NO; s.trial=NO; s.active=NO; s.paused=NO; [s updateControls];
+            s.ready=NO; s.busy=NO; s.trial=NO; s.active=NO; s.paused=NO; s.remoteReason=nil; [s updateControls];
             if(s.closing){[NSApp replyToApplicationShouldTerminate:YES];return;}
             if(exitStatus!=0)[s showFeedback:@"指针引擎已自动重启保护，点击更多可重连。" error:YES];
         });
@@ -794,13 +802,26 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
 - (void)event:(NSDictionary *)m{
     NSString *event=m[@"event"];
     if([event isEqual:@"remote"]){
+        BOOL wasWaiting=self.remoteReason.length&&!self.active&&!self.trial;
         self.remoteReason=m[@"reason"];
+        if(!self.paused){
+            if(self.remoteReason.length)[self showFeedback:[self.remoteReason isEqual:@"skydive"]?@"正在为 Skydive 让位":@"正在为 UU 远程让位，使用系统指针" error:NO];
+            else if(wasWaiting){
+                self.retryCount=0;self.nextRetry=CCNow();
+                [self showFeedback:[self.confirmedSettings[@"enabled"] boolValue]?@"准备恢复已确认的设置":@"UU 让位已结束，可重新启用" error:NO];
+            }else [self showFeedback:@"" error:NO];
+        }
         [self updateControls];
         return;
     }
     if([event isEqual:@"selection"]||[event isEqual:@"reapplied"])return;
+    if(![event isEqual:@"paused"])self.remoteReason=nil;
     self.lastEvent=m; BOOL ok=[m[@"ok"] boolValue]; self.busy=NO;
-    if([event isEqual:@"ready"]){
+    if([event isEqual:@"deferred"]){
+        self.autoConfirm=NO;self.trial=NO;self.active=NO;self.paused=NO;
+        self.remoteReason=m[@"reason"];
+        [self showFeedback:[self.confirmedSettings[@"enabled"] boolValue]?@"UU 远程结束后会恢复已确认的设置":@"UU 远程让位中，结束后请重新启用" error:NO];
+    }else if([event isEqual:@"ready"]){
         self.ready=ok; self.active=NO; self.trial=NO; self.paused=NO; self.nextRetry=CCNow()+1.5;
         [self showFeedback:ok?@"":(m[@"message"]?:@"引擎未就绪") error:!ok];
     }else if([event isEqual:@"trial"]){
@@ -812,11 +833,13 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
         self.trial=NO; self.active=YES; self.paused=NO; self.retryCount=0;
         self.runningBackend=[m[@"backend"] isEqual:@"screen-skin"]?@"skin":@"native";
         [self showFeedback:@"关闭窗口后仍在后台生效 · ⌃⌥⌘R 随时还原" error:NO];
-        NSMutableDictionary *settings=[self.confirmedSettings mutableCopy]?:[NSMutableDictionary new];
-        settings[@"enabled"]=@YES; [self persist:settings];
+        if(![self.confirmedSettings[@"enabled"] boolValue]){
+            NSMutableDictionary *settings=[self.confirmedSettings mutableCopy]?:[NSMutableDictionary new];
+            settings[@"enabled"]=@YES; [self persist:settings];
+        }
     }else if([event isEqual:@"paused"]){
         self.paused=[m[@"paused"] boolValue];
-        [self showFeedback:!ok?m[@"message"]:(self.paused?@"已临时让位，恢复系统原指针":@"") error:!ok];
+        [self showFeedback:!ok?m[@"message"]:(self.paused?@"已临时让位，恢复系统原指针":([self.remoteReason isEqual:@"uu-remote"]?@"正在为 UU 远程让位，使用系统指针":@"")) error:!ok];
     }else if([event isEqual:@"restored"]){
         self.trial=NO; self.active=NO; self.paused=NO;
         [self showFeedback:ok?@"已恢复系统原指针":(m[@"message"]?:@"恢复未完成") error:!ok];
@@ -826,6 +849,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
         if(self.closing)[NSApp replyToApplicationShouldTerminate:YES];
     }else if([event isEqual:@"error"]||[event isEqual:@"fatal"]){
         self.trial=NO; self.active=NO; self.paused=NO;
+        if([m[@"automaticStopped"] boolValue]){self.retryCount=3;[self disableAutomatic];}
         if([event isEqual:@"fatal"])self.ready=NO;
         [self showFeedback:m[@"message"]?:@"操作未完成" error:YES];
         if(self.closing){self.closing=NO;[NSApp replyToApplicationShouldTerminate:NO];}
@@ -847,6 +871,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
 
 - (void)apply:(id)sender{
     (void)sender; if(!self.ready||self.busy)return;
+    if([self.remoteReason isEqual:@"uu-remote"]){[self showFeedback:@"请在 UU 远程结束后应用新设置" error:NO];return;}
     self.autoConfirm=NO; self.retryCount=0;
     NSArray *conflicts=[self conflictingApps];
     if(conflicts.count){
@@ -957,7 +982,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     s[@"enabled"]=@NO; [self persist:s];
 }
 - (void)resumeConfirmed{
-    if(!self.ready||self.busy||self.suspended||self.paused||![self.confirmedSettings[@"enabled"] boolValue])return;
+    if(!self.ready||self.busy||self.suspended||self.paused||self.remoteReason.length||![self.confirmedSettings[@"enabled"] boolValue])return;
     if([self conflictingApps].count){[self showFeedback:@"检测到其他指针软件，自动启用已暂停。" error:YES];return;}
     self.autoConfirm=YES; self.busy=YES;
     NSDictionary *s=self.confirmedSettings;
