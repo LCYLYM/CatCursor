@@ -1,13 +1,45 @@
 // Opt-in WindowServer integration. Use only a fixture for the remote signals.
 // No input injection, power assertions or connection to another device.
 #import "CCSkinEngine.h"
+#import "CCShake.h"
 #import "../Sources/CCRemoteActivity.m"
 #import <QuartzCore/QuartzCore.h>
 #include <unistd.h>
 
 @interface CCSkinEngine (TestAccess)
 - (void)observePointerSource:(pid_t)pid atTime:(double)now;
+- (CGFloat)displaySideAtTime:(double)now delta:(NSPoint)delta;
+- (void)withdrawPanel;
 @end
+static void checkShake(void){
+    for(int axis=0;axis<3;axis++){
+        CCShake s={0};int hits=0;
+        for(int i=0;i<32;i++){
+            double d=(i/8)%2?-6:6;
+            if(cc_shake_move(&s,axis==1?0:d,axis==0?0:d,1+i*0.01))hits++;
+        }
+        assert(hits==1);
+    }
+    CCShake drift={0},jitter={0},slow={0},jump={0},s={0};
+    for(int i=0;i<80;i++){
+        double sign=i%2?-1:1;
+        assert(!cc_shake_move(&drift,50,0,1+i*0.01));
+        assert(!cc_shake_move(&jitter,sign*12,-sign*8,1+i*0.01));
+        assert(!cc_shake_move(&slow,sign*60,0,1+i*0.3));
+        assert(!cc_shake_move(&jump,sign*900,0,1+i*0.03));
+    }
+    cc_shake_trigger(&s,2,false);
+    assert(cc_shake_level(&s,2)==0&&cc_shake_level(&s,2.1)==1);
+    cc_shake_trigger(&s,2.3,false);
+    assert(cc_shake_level(&s,2.7)==1);
+    double shrinking=cc_shake_level(&s,2.84);
+    assert(shrinking>0&&shrinking<1);
+    cc_shake_trigger(&s,2.84,false);
+    assert(cc_shake_level(&s,2.84)==shrinking&&cc_shake_level(&s,3.55)==0);
+    cc_shake_trigger(&s,4,true);
+    assert(cc_shake_level(&s,4)==1&&cc_shake_level(&s,4.45)==0);
+    puts("PASS shake axes, drift, jitter, slow motion, jumps, retrigger and reduced motion");
+}
 @interface FixtureRemote : CCRemoteActivity
 @property BOOL active;
 @end
@@ -70,6 +102,7 @@ int main(int argc,const char **argv){@autoreleasepool{
     assert(!matchesUU(@"/Fixture.app",@"/Fixture.app/Contents/MacOS/UURemote"));
     puts("PASS display assertion and helper filters");
     checkReconnect();
+    checkShake();
     if(argc==1)return 0;
     if(argc!=2||strcmp(argv[1],"--allow-cursor-changes"))return 64;
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];[NSApp finishLaunching];
@@ -87,6 +120,25 @@ int main(int argc,const char **argv){@autoreleasepool{
         ok&=check(skin,"UU ended",YES,@"",NO);
         NSPanel *panel=[skin valueForKey:@"panel"];
         assert(panel.ignoresMouseEvents&&!panel.canBecomeKeyWindow&&panel.worksWhenModal);
+        // Replay only deltas. The real pointer stays at the same hotspot.
+        double t=CCNow();
+        for(int i=0;i<4;i++)
+            [skin displaySideAtTime:t-(3-i)*0.06 delta:NSMakePoint(i%2?-60:60,0)];
+        // A transient ordering conflict must not consume an ongoing gesture.
+        [skin withdrawPanel];
+        pump(skin,0.14);
+        BOOL disabled=[NSUserDefaults.standardUserDefaults boolForKey:@"CGDisableCursorLocationMagnification"]||
+            (NSApp.currentSystemPresentationOptions&NSApplicationPresentationDisableCursorLocationAssistance);
+        CGFloat expected=disabled?32:96;
+        printf("shake panel=%.0f content=%.0f expected=%.0f\n",panel.frame.size.width,panel.contentView.bounds.size.width,expected);
+        ok&=panel.frame.size.width==expected&&panel.contentView.bounds.size.width==expected;
+        ok&=[skin.status[@"pointSize"] integerValue]==32&&panel.ignoresMouseEvents;
+        ok&=check(skin,"shake",YES,@"",NO);
+        fixture.active=YES;pump(skin,0.04);
+        ok&=check(skin,"UU during shake",NO,@"uu-remote",NO);
+        fixture.active=NO;pump(skin,0.25);
+        ok&=panel.frame.size.width==32&&panel.contentView.bounds.size.width==32;
+        ok&=check(skin,"normal size after UU",YES,@"",NO);
         blocker=[[NSPanel alloc]initWithContentRect:NSInsetRect(panel.frame,-28,-28)
             styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
         blocker.opaque=YES;blocker.ignoresMouseEvents=YES;blocker.hasShadow=NO;blocker.releasedWhenClosed=NO;

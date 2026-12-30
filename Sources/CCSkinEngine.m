@@ -1,5 +1,6 @@
 #import "CCSkinEngine.h"
 #import "CCRemoteActivity.h"
+#import "CCShake.h"
 #import <Carbon/Carbon.h>
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
@@ -102,6 +103,7 @@ static BOOL isScreenshotApp(NSRunningApplication *a){
 
 @implementation CCSkinEngine {
     NSUInteger _tickGaps[128];
+    CCShake _shake;
 }
 - (BOOL)available{return YES;}
 - (NSString *)unavailableReason{return @"";}
@@ -191,6 +193,7 @@ static BOOL isSkydive(NSString *bundleID){
     }
 }
 - (void)screenChanged:(NSNotification *)n{
+    _shake=(CCShake){0};
     if(self.running&&self.panel)self.view.needsDisplay=YES;
     [self workspaceContextChanged:n];
 }
@@ -276,6 +279,8 @@ static BOOL isSkydive(NSString *bundleID){
     return YES;
 }
 - (void)withdrawPanel{
+    // A single visibility conflict only withdraws the overlay. Keep the
+    // current gesture until a confirmed yield, occlusion or explicit reset.
     if(self.panel.visible){
         [self.panel orderOut:nil];
         [CATransaction flush];
@@ -284,6 +289,7 @@ static BOOL isSkydive(NSString *bundleID){
     if(self.view.hidden)self.view.hidden=NO;
 }
 - (void)enterYield:(NSString *)reason until:(double)until{
+    _shake=(CCShake){0};
     self.yielding=YES; self.yieldReason=reason; self.yieldUntil=MAX(self.yieldUntil,until);
     self.probingHide=NO;
     if([self releaseControl]||!self.hiddenByUs)[self withdrawPanel];
@@ -368,6 +374,29 @@ static BOOL isSkydive(NSString *bundleID){
     if(self.nextFrame<=0||self.view.hidden)return 12;
     return MAX(1,MIN(12,(int)ceil((self.nextFrame-now)*1000)));
 }
+// Full-Frame hides the hardware cursor, so its system magnification is
+// invisible. Reuse the existing pointer samples and resize the same panel.
+- (CGFloat)displaySideAtTime:(double)now delta:(NSPoint)delta{
+    BOOL moving=delta.x!=0||delta.y!=0;
+    if(!moving&&!_shake.holdUntil)return self.pointSize;
+    if(self.view.hidden||self.probingHide||NSEvent.pressedMouseButtons){
+        _shake=(CCShake){0};
+        return self.pointSize;
+    }
+    if(moving&&cc_shake_move(&_shake,delta.x,delta.y,now)){
+        // Check once per recognized reversal, not on every movement or idle tick.
+        if([NSUserDefaults.standardUserDefaults boolForKey:@"CGDisableCursorLocationMagnification"]||
+           (NSApp.currentSystemPresentationOptions&NSApplicationPresentationDisableCursorLocationAssistance)){
+            _shake=(CCShake){0};
+            return self.pointSize;
+        }
+        cc_shake_trigger(&_shake,now,NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
+    }
+    if(!_shake.holdUntil)return self.pointSize;
+    double level=cc_shake_level(&_shake,now);
+    if(now>=_shake.holdUntil&&level==0)_shake.holdUntil=0;
+    return round(self.pointSize*(1+2*level));
+}
 - (void)tick{
     if(!self.running)return;
     double now=CCNow();
@@ -381,6 +410,7 @@ static BOOL isSkydive(NSString *bundleID){
     if(self.externalScreenshot){[self enterYield:@"screenshot" until:now+0.05];return;}
 
     NSPoint curMouse=NSEvent.mouseLocation;
+    NSPoint delta=NSMakePoint(curMouse.x-self.lastMousePoint.x,curMouse.y-self.lastMousePoint.y);
     BOOL pointerMoved=!NSEqualPoints(curMouse,self.lastMousePoint);
     self.lastMousePoint=curMouse;
     if(pointerMoved)self.lastMovement=now;
@@ -471,11 +501,17 @@ static BOOL isSkydive(NSString *bundleID){
         CGImageRef image=CGImageCreateWithImageInRect((__bridge CGImageRef)self.sheets[self.role],CGRectMake(0,frame*pixels,pixels,pixels));
         self.view.image=image?CFBridgingRelease(image):nil; self.view.needsDisplay=YES; self.renderedFrames++;
     }
+    CGFloat side=[self displaySideAtTime:now delta:delta];
     NSPoint mouse=artworkChanged||frameChanged?NSEvent.mouseLocation:curMouse;
-    CGFloat hotX=[role[@"hotspotX"] doubleValue]*self.pointSize,hotY=[role[@"hotspotY"] doubleValue]*self.pointSize;
-    NSPoint origin=NSMakePoint(floor(mouse.x-hotX),floor(mouse.y-(self.pointSize-hotY)));
-    BOOL moved=!NSEqualPoints(origin,self.panel.frame.origin);
-    if(moved)[self.panel setFrameOrigin:origin];
+    CGFloat hotX=[role[@"hotspotX"] doubleValue]*side,hotY=[role[@"hotspotY"] doubleValue]*side;
+    NSPoint origin=NSMakePoint(floor(mouse.x-hotX),floor(mouse.y-(side-hotY)));
+    NSRect previous=self.panel.frame;
+    BOOL moved=!NSEqualPoints(origin,previous.origin);
+    BOOL resized=previous.size.width!=side||previous.size.height!=side;
+    if(resized){
+        [self.panel setFrame:NSMakeRect(origin.x,origin.y,side,side) display:NO animate:NO];
+        self.view.needsDisplay=YES;
+    }else if(moved)[self.panel setFrameOrigin:origin];
     // Do not publish a second pointer until the system cursor is actually hidden.
     if(!self.view.hidden&&![self ensureHidden:now mouse:curMouse])return;
     BOOL newlyOrdered=!self.panel.isVisible;
@@ -495,6 +531,7 @@ static BOOL isSkydive(NSString *bundleID){
             [self.panel orderFrontRegardless];
         }else if(now-self.coveredSince>=0.05){
             if(([self releaseControl]||!self.hiddenByUs)&&!self.view.hidden){
+                _shake=(CCShake){0};
                 self.view.hidden=YES;
                 [CATransaction flush];
             }
@@ -511,7 +548,7 @@ static BOOL isSkydive(NSString *bundleID){
         self.view.needsDisplay=YES;
     }
     if(self.view.needsDisplay)[self.view displayIfNeeded];
-    if(newlyOrdered||moved||frameChanged)[CATransaction flush];
+    if(newlyOrdered||moved||resized||frameChanged)[CATransaction flush];
     self.tickWorkMax=MAX(self.tickWorkMax,(CCNow()-now)*1000);
 }
 - (BOOL)ensureHidden:(double)now mouse:(NSPoint)mouse{
@@ -559,10 +596,12 @@ static BOOL isSkydive(NSString *bundleID){
              @"frameCount":self.roles[self.role][@"variants"][self.mode][@"frames"]?:@0,
              @"sourceSHA256":self.roles[self.role][@"variants"][self.mode][@"sheets"][pxKey][@"sha256"]?:@"",
              @"framePixelHash":fingerprint((__bridge CGImageRef)self.view.image)?:@"",@"renderedFrames":@(self.renderedFrames),
-             @"pointSize":@(self.pointSize),@"windowNumber":@(self.panel?self.panel.windowNumber:0),@"windowVisible":@(self.panel.isVisible),
+             @"pointSize":@(self.pointSize),@"displayPointSize":@(self.panel.frame.size.width),
+             @"windowNumber":@(self.panel?self.panel.windowNumber:0),@"windowVisible":@(self.panel.isVisible),
              @"mouseX":@(point.x),@"mouseY":@(point.y),@"windowX":@(self.panel.frame.origin.x),@"windowY":@(self.panel.frame.origin.y)};
 }
 - (NSDictionary *)restore{
+    _shake=(CCShake){0};
     self.running=NO; self.paused=NO; self.yielding=NO; self.probingHide=NO; self.yieldReason=nil; self.forcedRole=nil;
     self.remoteReason=nil; self.skydiveUntil=0;
     if(self.pointerMonitor)[NSEvent removeMonitor:self.pointerMonitor];

@@ -8,7 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'dist/CatCursor.app'
-VERSION = os.environ.get('CC_VERSION', '2.1.2')
+VERSION = os.environ.get('CC_VERSION', '2.1.3')
 
 
 def run(*args, **kwargs):

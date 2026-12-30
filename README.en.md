@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Source 2.1.2" src="https://img.shields.io/badge/source-2.1.2-61733c?style=flat-square">
+  <img alt="Source 2.1.3" src="https://img.shields.io/badge/source-2.1.3-61733c?style=flat-square">
   <img alt="macOS" src="https://img.shields.io/badge/platform-macOS-34382e?style=flat-square">
   <a href="LICENSE-CODE.txt"><img alt="Code license MIT" src="https://img.shields.io/badge/code-MIT-61733c?style=flat-square"></a>
 </p>
@@ -45,6 +45,10 @@ CatCursor 2.1 brings [happycatdogt](https://b23.tv/9GbiRGo)'s **V1.7** cursor pa
 
 Full-Frame retries ordering when macOS reports complete occlusion. If the cat remains covered, the system pointer takes over until the overlay is visible again. Protected dialogs may display the system arrow.
 
+### Shake mouse pointer to locate
+
+Starting in **2.1.3**, quickly moving the mouse or a finger on the trackpad back and forth temporarily enlarges the Full-Frame cat to three times its usual size. The click point stays in place. Dragging does not activate the effect. To turn it off, disable “Shake mouse pointer to locate” in System Settings → Accessibility → Display. Stable Native leaves this behavior to macOS.
+
 ### UU Remote and Skydive
 
 Starting in **2.1.2**, both modes yield when UU Remote’s server holds a display wake assertion. Stable Native restores the original cursors. Full-Frame withdraws its overlay and releases its cursor hide. The menu bar shows the reason. Both desktop and mobile connections can trigger this behavior.
@@ -55,13 +59,13 @@ Full-Frame also yields for about three seconds after the last global mouse event
 
 ## Download
 
-The packages below are for version 2.1.0. Build from source for the 2.1.2 fixes.
+See the [2.1.3 release notes and SHA-256 checksums](https://github.com/LCYLYM/CatCursor/releases/tag/v2.1.3). If you're unsure which chip you have, choose Universal.
 
 | Your Mac | Package | Minimum Build Target |
 | :-- | :-- | :-- |
-| Apple Silicon (M-series) | [Apple Silicon DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.0/CatCursor-2.1.0-AppleSilicon.dmg) | macOS 11.0 |
-| Intel | [Intel DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.0/CatCursor-2.1.0-Intel.dmg) | macOS 10.15 |
-| Both architectures | [Universal DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.0/CatCursor-2.1.0-Universal.dmg) | Per architecture |
+| Apple Silicon (M-series) | [Apple Silicon DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.3/CatCursor-2.1.3-AppleSilicon.dmg) | macOS 11.0 |
+| Intel | [Intel DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.3/CatCursor-2.1.3-Intel.dmg) | macOS 10.15 |
+| Both architectures | [Universal DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.3/CatCursor-2.1.3-Universal.dmg) | Per architecture |
 
 ## Build & Verify from Source
 

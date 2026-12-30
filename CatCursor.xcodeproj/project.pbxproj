@@ -405,6 +405,7 @@
 				<string>D24E83FEDD5DC4463D98E1F8</string>
 				<string>F9B4E7C1AC0BD5F2C25873AD</string>
 				<string>34A9E584E5B8268F76437234</string>
+				<string>4B79328C65F4E3E7A8BFE118</string>
 				<string>73627F2BFF8695DF03CE181F</string>
 				<string>3EC80809E36B94FCFEEDDE59</string>
 				<string>F6E385A292F7BB77733004EA</string>
@@ -436,6 +437,17 @@
 			<string>828CBE6F1C4A42C7865B7B7A</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
+		</dict>
+		<key>4B79328C65F4E3E7A8BFE118</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.c.h</string>
+			<key>path</key>
+			<string>CCShake.h</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
 		</dict>
 		<key>73627F2BFF8695DF03CE181F</key>
 		<dict>

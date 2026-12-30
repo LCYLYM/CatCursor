@@ -1,4 +1,4 @@
-# Testing · 验证范围（2.1.2）
+# Testing · 验证范围（2.1.3）
 
 ## 自动化与本机验证命令
 
@@ -14,9 +14,9 @@ python3 Tools/package_variants.py
 
 # 4. 开源脱敏全面审计
 python3 Tools/privacy_audit.py --app dist/CatCursor.app \
-  --dmg dist/CatCursor-2.1.0-Universal.dmg \
-  --dmg dist/CatCursor-2.1.0-AppleSilicon.dmg \
-  --dmg dist/CatCursor-2.1.0-Intel.dmg
+  --dmg dist/CatCursor-2.1.3-Universal.dmg \
+  --dmg dist/CatCursor-2.1.3-AppleSilicon.dmg \
+  --dmg dist/CatCursor-2.1.3-Intel.dmg
 ```
 
 真实系统光标冒烟测试（会短暂切换并还原指针）：
@@ -36,6 +36,12 @@ python3 Tests/test_skin_live.py --allow-cursor-changes --section recovery
 | 截图 / 多屏拖拽 / UU 远程等真实第三方软件交互 | 需在实际桌面与远控客户端中人工验收 |
 | Intel 真机与旧 macOS 版本 | 仅具备构建目标（Intel 10.15 / Apple Silicon 11.0），待对应设备实测 |
 | 完整重启登录 / 物理休眠唤醒 | 需在目标设备上实测生命周期恢复 |
+
+### 2.1.3 摇动定位
+
+下方 ControlProbe 默认只测试手势识别与缩放时序，包括快速换向、单向移动、微抖、慢速往返、大幅跳变、再次触发和减弱动态效果。加 `--allow-cursor-changes` 后还会给全帧引擎传入模拟位移，在真实指针位置检查窗口和内容大小、UU 让位及恢复。该步骤不会移动鼠标。
+
+实机检查时，启用完整全帧，快速往返晃动鼠标或在触控板上来回滑动。检查猫猫放大至原来的 3 倍、停止后缩回、点击位置不偏移。单向快移和拖拽应保持原大小。关闭系统的“摇动鼠标指针以定位”后重复检查，应不再放大。
 
 ### 2.1.2 原生与全帧的 UU 让位
 

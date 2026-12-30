@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Source 2.1.2" src="https://img.shields.io/badge/source-2.1.2-61733c?style=flat-square">
+  <img alt="Source 2.1.3" src="https://img.shields.io/badge/source-2.1.3-61733c?style=flat-square">
   <img alt="macOS" src="https://img.shields.io/badge/platform-macOS-34382e?style=flat-square">
   <a href="LICENSE-CODE.txt"><img alt="Code license MIT" src="https://img.shields.io/badge/code-MIT-61733c?style=flat-square"></a>
 </p>
@@ -50,6 +50,10 @@ CatCursor 2.1 将 [happycatdogt](https://b23.tv/9GbiRGo) 的《普通的鼠标�
 
 完整全帧模式保留 macOS 公开的最高窗口层级。系统报告猫猫被完全遮挡时，会先重新置前，仍被遮挡就交还系统指针，移开后恢复。系统授权提示仍可能显示原生箭头。
 
+### 摇动鼠标指针以定位
+
+从 **2.1.3** 起，完整全帧模式下快速来回晃动鼠标或在触控板上来回滑动，猫猫会临时放大到 3 倍，随后缩回设置的大小。点击位置保持不变，按住鼠标拖拽时不会放大。可在[系统设置的“无障碍 → 显示”](https://support.apple.com/zh-cn/guide/mac-help/mchlp2920/mac)中关闭这项功能。稳定原生模式继续交给 macOS 处理。
+
 ### UU 远程和 Skydive
 
 从 **2.1.2** 起，稳定原生和完整全帧都会在检测到 UU 被控服务保持显示器唤醒时让位。稳定原生还原原来的指针，完整全帧撤下猫猫并释放隐藏。菜单栏显示让位原因。手机和电脑都可能触发。
@@ -62,13 +66,13 @@ CatCursor 2.1 将 [happycatdogt](https://b23.tv/9GbiRGo) 的《普通的鼠标�
 
 ## 下载
 
-下列安装包为已发布的 2.1.0 版。要使用 2.1.2 的修复，请按下方的[源码构建步骤](#从源码构建与审计)编译。
+[2.1.3 发布说明与 SHA-256 校验文件](https://github.com/LCYLYM/CatCursor/releases/tag/v2.1.3) · 不确定芯片型号时，下载通用版即可。
 
 | 你的 Mac | 安装包 | 最低构建目标 |
 | :-- | :-- | :-- |
-| Apple Silicon（M 系列） | [Apple Silicon DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.0/CatCursor-2.1.0-AppleSilicon.dmg) | macOS 11.0 |
-| Intel | [Intel DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.0/CatCursor-2.1.0-Intel.dmg) | macOS 10.15 |
-| 通用双架构 | [Universal DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.0/CatCursor-2.1.0-Universal.dmg) | 按芯片区分，同上 |
+| Apple Silicon（M 系列） | [Apple Silicon DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.3/CatCursor-2.1.3-AppleSilicon.dmg) | macOS 11.0 |
+| Intel | [Intel DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.3/CatCursor-2.1.3-Intel.dmg) | macOS 10.15 |
+| 通用双架构 | [Universal DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.3/CatCursor-2.1.3-Universal.dmg) | 按芯片区分，同上 |
 
 **已实机验证：Apple Silicon / macOS 27.0.1（原生与皮肤路径、回读恢复及安全事务）。** Intel 与旧系统仍待对应设备验证；详情见 [Docs/TESTING.md](Docs/TESTING.md)。
 
