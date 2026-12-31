@@ -232,9 +232,11 @@ static NSTextField *makeLabel(NSString *text, CGFloat size, NSFontWeight weight,
 @property(nonatomic,strong) NSTimer *heartbeat;
 @property(nonatomic,strong) NSArray *roles;
 @property(nonatomic,strong) NSDictionary *lastEvent,*confirmedSettings;
-@property(nonatomic,copy) NSString *runningBackend,*runningMode,*nativeVariant,*remoteReason;
+@property(nonatomic,copy) NSString *runningBackend,*runningMode,*nativeVariant,*remoteReason,*confirmedAppliedRole;
 @property(nonatomic) NSInteger selectedRoleIndex,runningSize;
+@property(nonatomic) NSUInteger roleRequestSeq,latestRoleRequestSeq,activationRequestSeq;
 @property(nonatomic) BOOL ready,busy,active,trial,paused,closing,autoConfirm,suspended,systemEnding,fixedRole,staticDebug;
+@property(nonatomic) BOOL hasPendingRoleSelection,pendingRoleShouldPersist,roleSelectionQueued,activationDeferred;
 @property(nonatomic) double nextRetry,trialDeadline;
 @property(nonatomic) NSUInteger retryCount;
 @property(nonatomic) EventHotKeyRef hotKey;
@@ -381,7 +383,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
 
     // 1. Minimal Top Bar
     NSTextField *brand=makeLabel(@"CatCursor",14,NSFontWeightSemibold,NSColor.labelColor);
-    NSTextField *ver=makeLabel(@"V1.7 · 2.1",11,NSFontWeightMedium,NSColor.secondaryLabelColor);
+    NSTextField *ver=makeLabel(@"V1.7 · 2.1.5",11,NSFontWeightMedium,NSColor.secondaryLabelColor);
     self.loginIconButton=[NSButton buttonWithTitle:@"" target:self action:@selector(loginChanged:)];
     self.loginIconButton.bordered=NO; self.loginIconButton.buttonType=NSButtonTypeToggle;
     self.loginIconButton.imageScaling=NSImageScaleProportionallyDown;
@@ -416,7 +418,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.pinButton.image=sfIcon(@"pin",11,NSFontWeightMedium);
     self.pinButton.imagePosition=NSImageLeft;
     self.pinButton.translatesAutoresizingMaskIntoConstraints=NO;
-    self.pinButton.toolTip=@"全桌面固定使用这只猫猫（仅完整全帧模式）";
+    self.pinButton.toolTip=@"全桌面固定使用这只猫猫（系统全帧 30 帧模式）";
     [self.stage addSubview:self.pinButton];
 
     // 3. Visual Horizontal Cat Strip (17 cats by icon, clipped cleanly with overlay scroller)
@@ -448,7 +450,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     card.translatesAutoresizingMaskIntoConstraints=NO;
     [root addSubview:card];
 
-    self.backendSegment=[NSSegmentedControl segmentedControlWithLabels:@[@"完整全帧",@"稳定原生"]
+    self.backendSegment=[NSSegmentedControl segmentedControlWithLabels:@[@"系统全帧",@"轻量 24 帧"]
                                                           trackingMode:NSSegmentSwitchTrackingSelectOne
                                                                 target:self action:@selector(optionsChanged:)];
     self.backendSegment.segmentStyle=NSSegmentStyleRounded;
@@ -473,7 +475,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.sizeValueLabel=makeLabel(@"32 pt",12,NSFontWeightMedium,NSColor.labelColor);
     self.sizeValueLabel.font=[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium];
     self.sizeValueLabel.alignment=NSTextAlignmentRight;
-    self.screenshotCheckbox=[NSButton checkboxWithTitle:@"截图时显示猫猫" target:self action:@selector(screenshotChanged:)];
+    self.screenshotCheckbox=[NSButton checkboxWithTitle:@"系统截屏时保留猫猫" target:self action:@selector(screenshotChanged:)];
     self.screenshotCheckbox.translatesAutoresizingMaskIntoConstraints=NO;
     [self.screenshotCheckbox setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
     [card addSubview:self.screenshotCheckbox];
@@ -597,7 +599,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.pinButton.image=sfIcon(self.fixedRole?@"pin.fill":@"pin",11,NSFontWeightMedium);
     self.pinButton.contentTintColor=self.fixedRole?NSColor.controlAccentColor:NSColor.secondaryLabelColor;
     self.modeHint.stringValue=self.staticDebug?@"静态首帧 · 排查模式":
-        (isSkin?@"30fps 原作全帧 · 可固定单只猫":@"无悬浮窗 · UU 远程自动让位");
+        (isSkin?@"系统光标层 30 fps 全帧原画 · 可固定单只猫":@"零后台换帧 · 仅写入系统槽位 · 24 帧上限");
     for(NSUInteger i=0;i<self.roleButtons.count;i++){
         NSButton *b=self.roleButtons[i];
         BOOL sel=((NSInteger)i==idx);
@@ -608,31 +610,56 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     [self updateControls];
 }
 
-- (void)selectRoleTile:(NSButton *)sender{
-    self.selectedRoleIndex=sender.tag;
-    [self syncStageAndStrip];
-    if((self.active||self.trial)&&!self.busy&&[self.runningBackend isEqual:@"skin"]){
-        [self send:@{@"cmd":@"select-role",@"role":self.fixedRole?[self selectedRoleID]:@"auto"}];
-        if(self.active){
-            NSMutableDictionary *saved=[self.confirmedSettings mutableCopy]?:[NSMutableDictionary new];
-            saved[@"role"]=self.fixedRole?[self selectedRoleID]:@"auto";
-            [self persist:saved];
-        }
+- (void)applyUIForRoleID:(NSString *)roleID{
+    if(!roleID.length||[roleID isEqual:@"auto"]){
+        self.fixedRole=NO;
+    }else{
+        self.fixedRole=YES;
+        for(NSUInteger i=0;i<self.roles.count;i++)
+            if([self.roles[i][@"id"] isEqual:roleID]){self.selectedRoleIndex=(NSInteger)i;break;}
     }
+    [self syncStageAndStrip];
+}
+
+- (void)requestRoleSelectionWithPrevIndex:(NSInteger)prevIdx prevFixed:(BOOL)prevFixed{
+    [self syncStageAndStrip];
+    if(!((self.active||self.trial)&&!self.busy&&[self.runningBackend isEqual:@"skin"]))return;
+    NSString *targetRole=self.fixedRole?[self selectedRoleID]:@"auto";
+    if(!self.confirmedAppliedRole.length){
+        if(prevFixed&&prevIdx>=0&&prevIdx<(NSInteger)self.roles.count)
+            self.confirmedAppliedRole=self.roles[(NSUInteger)prevIdx][@"id"]?:@"auto";
+        else self.confirmedAppliedRole=@"auto";
+    }
+    NSUInteger seq=++self.roleRequestSeq;
+    self.hasPendingRoleSelection=YES;
+    self.latestRoleRequestSeq=seq;
+    self.roleSelectionQueued=NO;
+    self.pendingRoleShouldPersist=self.active;
+    if(![self send:@{@"cmd":@"select-role",@"role":targetRole,@"seq":@(seq)}]){
+        self.hasPendingRoleSelection=NO;
+        self.roleSelectionQueued=NO;
+        self.pendingRoleShouldPersist=NO;
+        [self applyUIForRoleID:self.confirmedAppliedRole];
+        [self showFeedback:@"切换固定猫未送达，已保持原设置" error:YES];
+    }else{
+        [self updateControls];
+    }
+}
+
+- (void)selectRoleTile:(NSButton *)sender{
+    NSInteger prevIdx=self.selectedRoleIndex;
+    BOOL prevFixed=self.fixedRole;
+    self.selectedRoleIndex=sender.tag;
+    if(self.fixedRole)[self requestRoleSelectionWithPrevIndex:prevIdx prevFixed:prevFixed];
+    else [self syncStageAndStrip];
 }
 
 - (void)togglePinRole:(id)sender{
     (void)sender;
+    NSInteger prevIdx=self.selectedRoleIndex;
+    BOOL prevFixed=self.fixedRole;
     self.fixedRole=!self.fixedRole;
-    [self syncStageAndStrip];
-    if((self.active||self.trial)&&!self.busy&&[self.runningBackend isEqual:@"skin"]){
-        [self send:@{@"cmd":@"select-role",@"role":self.fixedRole?[self selectedRoleID]:@"auto"}];
-        if(self.active){
-            NSMutableDictionary *saved=[self.confirmedSettings mutableCopy]?:[NSMutableDictionary new];
-            saved[@"role"]=self.fixedRole?[self selectedRoleID]:@"auto";
-            [self persist:saved];
-        }
-    }
+    [self requestRoleSelectionWithPrevIndex:prevIdx prevFixed:prevFixed];
 }
 
 - (void)optionsChanged:(id)sender{(void)sender;[self syncStageAndStrip];}
@@ -647,7 +674,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     }
     if((self.active||self.trial)&&[self.runningBackend isEqual:@"skin"]){
         if(![self send:@{@"cmd":@"screenshot-visibility",@"showInScreenshots":@(show)}])
-            [self showFeedback:@"偏好已保存，重新启用完整全帧后生效" error:YES];
+            [self showFeedback:@"偏好已保存，重新启用系统全帧后生效" error:YES];
     }
 }
 
@@ -663,14 +690,14 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.pinButton.enabled=interactive; self.loginIconButton.enabled=interactive;
     BOOL skinSelected=[[self selectedBackend] isEqual:@"skin"];
     self.screenshotCheckbox.enabled=interactive&&skinSelected;
-    self.screenshotCheckbox.toolTip=skinSelected?@"仅影响完整全帧。部分截图工具会忽略窗口设置，需要时请先暂停猫猫。":@"稳定原生由系统或截图工具的“显示鼠标指针”选项决定";
+    self.screenshotCheckbox.toolTip=skinSelected?@"控制 macOS 系统截屏时是否保留猫猫；系统光标层不拦截第三方录屏工具（如 OBS / Skydive）是否采集光标。":@"轻量 24 帧由系统或截图工具的“显示鼠标指针”选项决定。";
 
     BOOL dirty=[self settingsChangedWhileActive];
     if(self.trial){
         self.primaryButton.title=@"保留使用";
         self.primaryButton.image=sfIcon(@"checkmark.circle.fill",14,NSFontWeightSemibold);
         self.primaryButton.bezelColor=NSColor.controlAccentColor;
-        self.primaryButton.enabled=interactive;
+        self.primaryButton.enabled=interactive&&!self.hasPendingRoleSelection&&!self.activationDeferred;
         self.secondaryButton.hidden=NO;
         self.secondaryButton.title=@"还原";
         self.secondaryButton.image=sfIcon(@"arrow.uturn.backward",13,NSFontWeightMedium);
@@ -714,10 +741,10 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
         self.secondaryButton.enabled=self.worker.isRunning&&interactive;
     }
     self.statusItem.button.image=menuBarCatIcon(self.active||self.trial,self.paused||remote);
-    NSString *modeText=[self.runningBackend isEqual:@"skin"]?@"完整全帧":@"稳定原生";
+    NSString *modeText=[self.runningBackend isEqual:@"skin"]?@"系统全帧":@"轻量 24 帧";
     if(self.active){
         self.menuStatusItem.title=self.paused?[NSString stringWithFormat:@"%@ · 已暂停",modeText]:[NSString stringWithFormat:@"%@ · %ld pt 运行中",modeText,(long)self.runningSize];
-        if(remote)self.menuStatusItem.title=[NSString stringWithFormat:@"%@ · 正在为 %@ 让位",modeText,[self.remoteReason isEqual:@"skydive"]?@"Skydive":@"UU 远程"];
+        if(remote)self.menuStatusItem.title=[NSString stringWithFormat:@"%@ · 正在为 UU 远程让位",modeText];
         self.menuPauseItem.hidden=NO;
         self.menuPauseItem.title=self.paused?@"继续猫猫指针":@"暂停让位（截图/远程）";
     }else if(self.trial){
@@ -784,6 +811,7 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.outputPipe.fileHandleForReading.readabilityHandler=nil;
     [self.inputPipe.fileHandleForWriting closeFile]; [self.outputPipe.fileHandleForReading closeFile];
     self.remoteReason=nil; self.ready=NO; self.busy=YES; self.trial=NO; self.active=NO; self.paused=NO;
+    self.hasPendingRoleSelection=NO; self.roleSelectionQueued=NO; self.pendingRoleShouldPersist=NO; self.activationDeferred=NO; self.confirmedAppliedRole=nil;
     self.readBuffer=[NSMutableData data];
     self.worker=[NSTask new]; self.inputPipe=[NSPipe pipe]; self.outputPipe=[NSPipe pipe];
     self.worker.executableURL=NSBundle.mainBundle.executableURL; self.worker.arguments=@[@"--worker"];
@@ -827,14 +855,14 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
 - (void)event:(NSDictionary *)m{
     NSString *event=m[@"event"];
     if([event isEqual:@"screenshot-visibility"]){
-        if(![m[@"ok"] boolValue])[self showFeedback:@"截图偏好已保存，重新启用完整全帧后生效" error:YES];
+        if(![m[@"ok"] boolValue])[self showFeedback:@"截图偏好已保存，重新启用系统全帧后生效" error:YES];
         return;
     }
     if([event isEqual:@"remote"]){
         BOOL wasWaiting=self.remoteReason.length&&!self.active&&!self.trial;
         self.remoteReason=m[@"reason"];
         if(!self.paused){
-            if(self.remoteReason.length)[self showFeedback:[self.remoteReason isEqual:@"skydive"]?@"正在为 Skydive 让位":@"正在为 UU 远程让位，使用系统指针" error:NO];
+            if(self.remoteReason.length)[self showFeedback:@"正在为 UU 远程让位，使用系统指针" error:NO];
             else if(wasWaiting){
                 self.retryCount=0;self.nextRetry=CCNow();
                 [self showFeedback:[self.confirmedSettings[@"enabled"] boolValue]?@"准备恢复已确认的设置":@"UU 让位已结束，可重新启用" error:NO];
@@ -843,23 +871,119 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
         [self updateControls];
         return;
     }
-    if([event isEqual:@"selection"]||[event isEqual:@"reapplied"])return;
+    if([event isEqual:@"reapplied"])return;
+    if([event isEqual:@"confirm-deferred"]){
+        self.busy=NO;
+        self.hasPendingRoleSelection=YES;
+        if([m[@"queued"] boolValue])self.roleSelectionQueued=YES;
+        [self showFeedback:m[@"message"]?:@"安全输入保护或角色切换尚未应用，请稍候再保留使用" error:NO];
+        [self updateControls];
+        return;
+    }
+    if([event isEqual:@"selection"]){
+        BOOL selOK=[m[@"ok"] boolValue];
+        BOOL queued=[m[@"queued"] boolValue];
+        BOOL applied=m[@"applied"]?[m[@"applied"] boolValue]:(selOK&&!queued);
+        NSString *replyRole=[m[@"role"] isKindOfClass:NSString.class]?m[@"role"]:@"";
+        NSString *appliedRole=[m[@"appliedRole"] isKindOfClass:NSString.class]?m[@"appliedRole"]:@"";
+        NSNumber *seqNum=[m[@"seq"] isKindOfClass:NSNumber.class]?m[@"seq"]:nil;
+        // A seq-less completion (e.g. initial deferred activation from an unsequenced activate) is ONLY
+        // latest if no newer select-role request has been issued since activationRequestSeq (P1-4).
+        BOOL isLatest=seqNum?(seqNum.unsignedIntegerValue==self.latestRoleRequestSeq):(self.latestRoleRequestSeq==self.activationRequestSeq);
+
+        if(selOK&&applied&&replyRole.length){
+            self.confirmedAppliedRole=replyRole;
+        }else if(!queued&&appliedRole.length){
+            self.confirmedAppliedRole=appliedRole;
+        }
+
+        if(selOK&&queued){
+            if(isLatest){
+                self.hasPendingRoleSelection=YES;
+                self.roleSelectionQueued=YES;
+                [self showFeedback:m[@"message"]?:@"安全输入保护中，离开后自动应用固定猫" error:NO];
+                [self updateControls];
+            }
+            return;
+        }
+        if(!isLatest){
+            // Older activation completion arrived after a newer select-role request:
+            // update confirmedAppliedRole baseline & trialDeadline, clear activationDeferred if applied,
+            // but NEVER clear hasPendingRoleSelection, rewrite UI, persist, or unlock confirm!
+            if(selOK&&applied){
+                if([m[@"deadline"] isKindOfClass:NSNumber.class])self.trialDeadline=[m[@"deadline"] doubleValue];
+                self.activationDeferred=NO;
+            }
+            [self updateControls];
+            return;
+        }
+
+        BOOL shouldPersist=self.pendingRoleShouldPersist&&self.active;
+        BOOL wasDeferredActivation=self.activationDeferred;
+        self.hasPendingRoleSelection=NO;
+        self.roleSelectionQueued=NO;
+        self.pendingRoleShouldPersist=NO;
+        self.activationDeferred=NO;
+        if(selOK&&applied){
+            if([m[@"deadline"] isKindOfClass:NSNumber.class])self.trialDeadline=[m[@"deadline"] doubleValue];
+            NSString *finalRole=self.confirmedAppliedRole.length?self.confirmedAppliedRole:(replyRole.length?replyRole:@"auto");
+            [self applyUIForRoleID:finalRole];
+            if(shouldPersist){
+                NSMutableDictionary *saved=[self.confirmedSettings mutableCopy]?:[NSMutableDictionary new];
+                saved[@"role"]=finalRole;
+                [self persist:saved];
+            }
+            [self showFeedback:(wasDeferredActivation&&self.trial)?@"猫猫指针已应用，手感正常请点“保留使用”":@"" error:NO];
+        }else{
+            NSString *rollbackRole=self.confirmedAppliedRole.length?self.confirmedAppliedRole:@"auto";
+            [self applyUIForRoleID:rollbackRole];
+            if(shouldPersist&&![self.confirmedSettings[@"role"] isEqual:rollbackRole]){
+                NSMutableDictionary *saved=[self.confirmedSettings mutableCopy]?:[NSMutableDictionary new];
+                saved[@"role"]=rollbackRole;
+                [self persist:saved];
+            }
+            [self showFeedback:m[@"message"]?:@"切换固定猫失败，已恢复原选择" error:YES];
+        }
+        [self updateControls];
+        return;
+    }
     if(![event isEqual:@"paused"])self.remoteReason=nil;
     self.lastEvent=m; BOOL ok=[m[@"ok"] boolValue]; self.busy=NO;
     if([event isEqual:@"deferred"]){
         self.autoConfirm=NO;self.trial=NO;self.active=NO;self.paused=NO;
+        self.hasPendingRoleSelection=NO; self.roleSelectionQueued=NO; self.pendingRoleShouldPersist=NO; self.activationDeferred=NO;
         self.remoteReason=m[@"reason"];
         [self showFeedback:[self.confirmedSettings[@"enabled"] boolValue]?@"UU 远程结束后会恢复已确认的设置":@"UU 远程让位中，结束后请重新启用" error:NO];
     }else if([event isEqual:@"ready"]){
         self.ready=ok; self.active=NO; self.trial=NO; self.paused=NO; self.nextRetry=CCNow()+1.5;
+        self.hasPendingRoleSelection=NO; self.roleSelectionQueued=NO; self.pendingRoleShouldPersist=NO; self.activationDeferred=NO;
         [self showFeedback:ok?@"":(m[@"message"]?:@"引擎未就绪") error:!ok];
     }else if([event isEqual:@"trial"]){
         self.trial=YES; self.active=NO; self.paused=NO;
         self.trialDeadline=[m[@"deadline"] doubleValue];
         self.runningBackend=[m[@"backend"] isEqual:@"screen-skin"]?@"skin":@"native";
-        [self showFeedback:@"20 秒确认期，手感正常请点“保留使用”" error:NO];
+        if([m[@"seq"] isKindOfClass:NSNumber.class])self.activationRequestSeq=[m[@"seq"] unsignedIntegerValue];
+        else self.activationRequestSeq=self.latestRoleRequestSeq;
+        BOOL trialQueued=[m[@"queued"] boolValue]||(m[@"applied"]&&![m[@"applied"] boolValue]);
+        if(trialQueued){
+            self.activationDeferred=YES;
+            self.hasPendingRoleSelection=YES;
+            self.roleSelectionQueued=YES;
+            self.pendingRoleShouldPersist=NO;
+            self.confirmedAppliedRole=[m[@"appliedRole"] isKindOfClass:NSString.class]&&[m[@"appliedRole"] length]?m[@"appliedRole"]:@"auto";
+            self.autoConfirm=NO;
+            [self showFeedback:m[@"message"]?:@"安全输入保护中，离开密码框应用后再保留使用" error:NO];
+        }else{
+            self.activationDeferred=NO;
+            if([m[@"appliedRole"] isKindOfClass:NSString.class]&&[m[@"appliedRole"] length])
+                self.confirmedAppliedRole=m[@"appliedRole"];
+            else
+                self.confirmedAppliedRole=self.fixedRole?[self selectedRoleID]:@"auto";
+            [self showFeedback:@"20 秒确认期，手感正常请点“保留使用”" error:NO];
+        }
     }else if([event isEqual:@"active"]){
         self.trial=NO; self.active=YES; self.paused=NO; self.retryCount=0;
+        self.activationDeferred=NO;
         self.runningBackend=[m[@"backend"] isEqual:@"screen-skin"]?@"skin":@"native";
         [self showFeedback:@"关闭窗口后仍在后台生效 · ⌃⌥⌘R 随时还原" error:NO];
         if(![self.confirmedSettings[@"enabled"] boolValue]){
@@ -871,20 +995,24 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
         [self showFeedback:!ok?m[@"message"]:(self.paused?@"已临时让位，恢复系统原指针":([self.remoteReason isEqual:@"uu-remote"]?@"正在为 UU 远程让位，使用系统指针":@"")) error:!ok];
     }else if([event isEqual:@"restored"]){
         self.trial=NO; self.active=NO; self.paused=NO;
+        self.hasPendingRoleSelection=NO; self.roleSelectionQueued=NO; self.pendingRoleShouldPersist=NO; self.activationDeferred=NO;
+        if(!ok||[m[@"automaticStopped"] boolValue]){self.retryCount=3;[self disableAutomatic];}
         [self showFeedback:ok?@"已恢复系统原指针":(m[@"message"]?:@"恢复未完成") error:!ok];
         if(self.closing){self.closing=NO;[NSApp replyToApplicationShouldTerminate:NO];}
     }else if([event isEqual:@"stopped"]){
         self.trial=NO; self.active=NO; self.paused=NO;
+        self.hasPendingRoleSelection=NO; self.roleSelectionQueued=NO; self.pendingRoleShouldPersist=NO; self.activationDeferred=NO;
         if(self.closing)[NSApp replyToApplicationShouldTerminate:YES];
     }else if([event isEqual:@"error"]||[event isEqual:@"fatal"]){
         self.trial=NO; self.active=NO; self.paused=NO;
+        self.hasPendingRoleSelection=NO; self.roleSelectionQueued=NO; self.pendingRoleShouldPersist=NO; self.activationDeferred=NO;
         if([m[@"automaticStopped"] boolValue]){self.retryCount=3;[self disableAutomatic];}
         if([event isEqual:@"fatal"])self.ready=NO;
         [self showFeedback:m[@"message"]?:@"操作未完成" error:YES];
         if(self.closing){self.closing=NO;[NSApp replyToApplicationShouldTerminate:NO];}
     }
     [self updateControls];
-    if([event isEqual:@"trial"]&&self.autoConfirm){self.autoConfirm=NO;[self confirm:nil];}
+    if([event isEqual:@"trial"]&&self.autoConfirm&&!self.activationDeferred&&!self.hasPendingRoleSelection){self.autoConfirm=NO;[self confirm:nil];}
 }
 
 - (NSArray *)conflictingApps{
@@ -913,19 +1041,30 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.runningBackend=[self selectedBackend]; self.runningMode=[self selectedMode]; self.runningSize=[self selectedPointSize];
     self.busy=YES; self.trial=NO; [self updateControls];
     [self showFeedback:@"正在应用猫猫指针……" error:NO];
+    NSString *initialRole=self.fixedRole?[self selectedRoleID]:@"auto";
+    NSUInteger actSeq=++self.roleRequestSeq;
+    self.latestRoleRequestSeq=actSeq;
+    self.activationRequestSeq=actSeq;
+    self.confirmedAppliedRole=nil;
+    self.hasPendingRoleSelection=NO; self.roleSelectionQueued=NO; self.pendingRoleShouldPersist=NO; self.activationDeferred=NO;
     NSDictionary *cmd=@{@"cmd":@"activate",@"backend":self.runningBackend,@"mode":self.runningMode,
                         @"showInScreenshots":self.confirmedSettings[@"showInScreenshots"]?:@NO,
-                        @"size":@(self.runningSize),@"role":self.fixedRole?[self selectedRoleID]:@"auto"};
+                        @"size":@(self.runningSize),@"role":initialRole,@"seq":@(actSeq)};
     if(![self send:cmd]){self.busy=NO;[self showFeedback:@"无法连接指针引擎，请点右上角重连。" error:YES];[self updateControls];}
 }
 
 - (void)confirm:(id)sender{
     (void)sender; if(!self.trial||self.busy)return;
+    if(self.hasPendingRoleSelection||self.activationDeferred){
+        [self showFeedback:self.roleSelectionQueued?@"安全输入保护中，请离开密码框待猫猫指针应用后再保留使用":@"正在切换固定猫，请稍候再保留使用" error:NO];
+        return;
+    }
     if(![self.confirmedSettings[@"enabled"] boolValue]){
+        NSString *roleToSave=self.confirmedAppliedRole.length?self.confirmedAppliedRole:(self.fixedRole?[self selectedRoleID]:@"auto");
         NSDictionary *settings=@{@"enabled":@NO,@"login":@(self.loginIconButton.state==NSControlStateValueOn),
                                  @"showInScreenshots":self.confirmedSettings[@"showInScreenshots"]?:@NO,
                                  @"backend":self.runningBackend?:@"skin",@"mode":self.runningMode?:@"full",
-                                 @"size":@(self.runningSize?:32),@"role":self.fixedRole?[self selectedRoleID]:@"auto"};
+                                 @"size":@(self.runningSize?:32),@"role":roleToSave};
         if(![self persist:settings])return;
         NSError *error=nil;
         if(!CCSetLoginAgent([settings[@"login"] boolValue],&error)){[self showFeedback:error.localizedDescription error:YES];return;}
@@ -1009,8 +1148,10 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.confirmedSettings=settings; return YES;
 }
 - (void)disableAutomatic{
-    self.autoConfirm=NO; NSMutableDictionary *s=[self.confirmedSettings mutableCopy]?:[NSMutableDictionary new];
-    s[@"enabled"]=@NO; [self persist:s];
+    self.autoConfirm=NO; self.retryCount=3;
+    NSMutableDictionary *s=[self.confirmedSettings mutableCopy]?:[NSMutableDictionary new];
+    s[@"enabled"]=@NO;
+    if(![self persist:s])self.confirmedSettings=s;
 }
 - (void)resumeConfirmed{
     if(!self.ready||self.busy||self.suspended||self.paused||self.remoteReason.length||![self.confirmedSettings[@"enabled"] boolValue])return;
@@ -1020,8 +1161,14 @@ static OSStatus rescueHotkey(EventHandlerCallRef next,EventRef event,void *conte
     self.runningBackend=s[@"backend"]?:@"skin";
     self.runningMode=s[@"mode"]?:([self.runningBackend isEqual:@"native"]?@"smooth":@"full");
     self.runningSize=[s[@"size"] integerValue]?:32;
+    NSString *savedRole=s[@"role"]?:@"auto";
+    NSUInteger actSeq=++self.roleRequestSeq;
+    self.latestRoleRequestSeq=actSeq;
+    self.activationRequestSeq=actSeq;
+    self.confirmedAppliedRole=nil;
+    self.hasPendingRoleSelection=NO; self.roleSelectionQueued=NO; self.pendingRoleShouldPersist=NO; self.activationDeferred=NO;
     if(![self send:@{@"cmd":@"activate",@"backend":self.runningBackend,@"mode":self.runningMode,@"size":@(self.runningSize),
-                     @"showInScreenshots":s[@"showInScreenshots"]?:@NO,@"role":s[@"role"]?:@"auto"}]){
+                     @"showInScreenshots":s[@"showInScreenshots"]?:@NO,@"role":savedRole,@"seq":@(actSeq)}]){
         self.busy=NO; self.autoConfirm=NO;
     }
     [self updateControls];

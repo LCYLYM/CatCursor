@@ -1,5 +1,5 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CatCursor 2.1 · 使用说明</title><style>body{margin:40px auto;max-width:760px;padding:0 24px;font:15px/1.75 -apple-system,BlinkMacSystemFont,sans-serif;color:#1d1d1f;background:#fafaf8}h1{font-size:28px;margin-bottom:4px}h2{font-size:19px;margin-top:28px}a{color:#0066cc}code{font-size:13px;background:#efefe9;padding:2px 6px;border-radius:4px}pre{background:#efefe9;padding:12px 14px;border-radius:8px;overflow:auto}.card{padding:14px 16px;background:#f0f4ec;border-radius:12px;margin:14px 0}table{width:100%;border-collapse:collapse;margin:12px 0}th,td{border:1px solid #ddddda;padding:8px 10px;text-align:left}</style><body>
-<h1>CatCursor 2.1.4</h1>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CatCursor 2.1.5 · 使用说明</title><style>body{margin:40px auto;max-width:760px;padding:0 24px;font:15px/1.75 -apple-system,BlinkMacSystemFont,sans-serif;color:#1d1d1f;background:#fafaf8}h1{font-size:28px;margin-bottom:4px}h2{font-size:19px;margin-top:28px}a{color:#0066cc}code{font-size:13px;background:#efefe9;padding:2px 6px;border-radius:4px}pre{background:#efefe9;padding:12px 14px;border-radius:8px;overflow:auto}.card{padding:14px 16px;background:#f0f4ec;border-radius:12px;margin:14px 0}table{width:100%;border-collapse:collapse;margin:12px 0}th,td{border:1px solid #ddddda;padding:8px 10px;text-align:left}</style><body>
+<h1>CatCursor 2.1.5</h1>
 <p>普通的鼠标指针 V1.7 · 原作者 <a href="https://b23.tv/9GbiRGo">happycatdogt</a> · <a href="https://github.com/LCYLYM">改装 by 生鱼安乐</a></p>
 
 <h2>1. 安装与首次打开</h2>
@@ -10,13 +10,13 @@
 <h2>2. 两种模式怎么选</h2>
 <table>
 <tr><th>模式</th><th>特点</th><th>适合场景</th></tr>
-<tr><td><b>完整全帧（默认）</b></td><td>播放 V1.7 全部 1,128 帧原速 30 fps 动画，支持“固定单只猫”全桌面常驻；内置边缘不卡位、截图显示选项和安全输入自动让位机制。</td><td>日常流畅体验全部原作猫猫动画，或固定使用自己最喜欢的单只猫。</td></tr>
-<tr><td><b>稳定原生</b></td><td>直接注册到 macOS 原生光标系统（29 槽位）；零悬浮窗、零隐藏真光标、极低占用；采用运动感知优化清晰 24 帧并支持唤醒/切屏自愈。</td><td>使用特殊截图工具、经常跨屏拖拽或希望避免悬浮窗。</td></tr>
+<tr><td><b>系统全帧（默认）</b></td><td>直接运行在 macOS 系统光标层，零悬浮窗、零隐藏真光标；铺设 17 角色原子首帧底座并原位 30 fps 实时更新活跃系统槽位，完整播放 V1.7 全部 1,128 帧原画（普通猫 206 帧），支持全桌面固定单只猫；Skydive 录屏拖动与高速扫过文字均丝滑不闪。</td><td>日常流畅体验全部原作 30 fps 猫猫动画，兼顾 Skydive、高速扫字、控制中心与触控 ID。</td></tr>
+<tr><td><b>轻量 24 帧</b></td><td>仅一次性写入系统原生光标槽位（最多 24 帧，运动感知优化采样），零后台换帧，CPU 接近 0%，支持唤醒/切屏自愈。</td><td>不需要 206 帧完整长动画、追求绝对零后台驻留换帧的场景。</td></tr>
 </table>
 
-<p><b>控制中心</b>　鼠标移到菜单栏时，完整全帧就让系统直接移动正在播放的猫猫。点开控制中心后，猫猫的大小、点击位置和固定选择保持不变。</p>
-<p><b>截图时显示猫猫</b>　完整全帧下，在大小滑块右侧勾选即可允许猫猫出现在截图中，默认不勾选。在菜单栏、控制中心和稳定原生模式下，还要看截图工具是否显示鼠标指针。单窗口截图通常不含浮窗，部分工具会忽略窗口共享设置。需要确保画面没有猫猫时，可先从菜单栏暂停。</p>
-<p><b>摇动鼠标指针以定位</b>　快速来回晃动鼠标，或在触控板上快速来回滑动。完整全帧会把猫猫临时放大到 3 倍，停止后缩回原大小，点击位置保持不变。拖拽时不会放大。可在“系统设置 → 无障碍 → 显示”中关闭“摇动鼠标指针以定位”。稳定原生模式由 macOS 处理。</p>
+<p><b>控制中心、蓝牙与系统弹窗</b>　系统全帧全程位于 macOS 系统光标层，移入菜单栏、蓝牙、控制中心或拖动音量滑块时无需任何模式切换，也不隐藏系统光标；遇到触控 ID / 密码框等系统安全层时不会出现盲点。</p>
+<p><b>系统截屏时保留猫猫</b>　系统全帧下默认在 macOS 自带截屏（<code>screencaptureui</code>）启动时自动让位还回原指针，勾选后保留猫猫。因系统光标层本身可被系统或第三方录屏（如 OBS、Skydive）按其“显示鼠标指针”选项采集，本开关不拦截第三方录屏工具；若需确保录屏画面完全不含猫猫，请先从菜单栏点“暂停让位”。</p>
+<p><b>摇动鼠标指针以定位</b>　两种模式均直接由 macOS 系统原生辅助功能处理，可在“系统设置 → 无障碍 → 显示”中开关“摇动鼠标指针以定位”。</p>
 
 <h2>3. 快速上手</h2>
 <ol>
@@ -32,8 +32,8 @@
 <p><b>UU 远程控制期间</b>，两种模式检测到 UU 被控服务请求保持显示器唤醒，都会交还系统指针。菜单栏显示“正在为 UU 远程让位”。电脑和手机连接都可能触发。</p>
 <p>信号消失至少 5 秒并再次确认后，已保留的设置会自动恢复。手动暂停仍需手动继续。试用被中断时，请在远程结束后重新启用。点击“恢复系统指针”可取消自动恢复。</p>
 <p>检测可能漏掉部分连接。看不到鼠标时，可让被控 Mac 收到 <b>⌃⌥⌘R</b>，或在菜单栏还原。如果仍能点击但看不见鼠标，可在支持该选项的 UU 主控端尝试“外设 → 鼠标 → 鼠标模式 → 使用被控端鼠标”。显示可能稍有延迟。</p>
-<p>识别到 Skydive 发出的全局鼠标操作时，完整全帧会自动让位约 3 秒。连续操作会延长让位。若同时检测到 UU，需等两者都结束。直接发给目标应用的操作可能不会触发让位。应用只判断鼠标事件来源，不记录操作内容。</p>
-<p>弹窗完全遮挡猫猫时，程序会尝试重新置前。若仍被遮挡，会暂时交还系统指针，移开后恢复。</p>
+<p><b>Skydive 与自动化操作</b>：系统全帧不再使用悬浮窗，也不因 Skydive 活动撤下猫猫。光标坐标完全由 macOS WindowServer 实时驱动，CatCursor 按 30 fps 原位推进活跃系统槽位的全部原画帧（自定义网页光标自动回退私有帧流），兼顾 Skydive 运行/暂停态下的零延迟跟手、高速扫过文字零频闪与 206 帧完整原速动画。仅在检测到 UU 远程被控、安全输入（密码框）或手动暂停时交还系统指针。</p>
+<p><b>系统权限与指纹验证弹窗</b>：因全程位于系统光标层、从不隐藏系统指针，触控 ID / SecurityAgent / 权限弹窗下天然零盲点；若安全层接管指针则自动停止抢占，移开或验证结束后自动续播。</p>
 
 <h2>4. 卸载</h2>
 <p>先关闭右上角登录自启图标，再点菜单栏“恢复并退出”，最后将 <code>CatCursor.app</code> 移入废纸篓即可。</p>

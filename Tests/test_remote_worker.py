@@ -97,6 +97,152 @@ def exercise(binary, signal, live, fail=False):
             assert worker.wait(timeout=15) == 0
 
 
+def exercise_skin_faults(binary, signal):
+    # [P1-1] Verify real CCWorker emits automaticStopped=True on skin UU restore fail & skin pause restore fail.
+    for mode, extra in (
+        ("uu", {"CC_FIXTURE_SKIN_ENABLE": "1", "CC_FIXTURE_SKIN_RESTORE_FAIL": "1"}),
+        ("pause", {"CC_FIXTURE_SKIN_ENABLE": "1", "CC_FIXTURE_SKIN_PAUSE_FAIL": "1"}),
+    ):
+        if signal.exists():
+            signal.unlink()
+        env = dict(os.environ, CC_FIXTURE_UU=str(signal), **extra)
+        with subprocess.Popen([binary, "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              bufsize=0, env=env) as worker:
+            def receive(event):
+                assert select.select([worker.stdout], [], [], 15)[0], f"timeout awaiting {event}"
+                data = json.loads(worker.stdout.readline())
+                assert data["event"] == event, data
+                return data
+
+            def call(cmd, event=None, **kwargs):
+                worker.stdin.write((json.dumps(dict(cmd=cmd, **kwargs)) + "\n").encode())
+                return receive(event or cmd)
+
+            try:
+                assert receive("ready")["ok"]
+                assert call("activate", "trial", backend="skin", mode="full", size=40)["ok"]
+                assert call("confirm", "active")["ok"]
+                if mode == "uu":
+                    signal.touch()
+                    err = receive("error")
+                    assert not err["ok"] and err.get("automaticStopped") is True, err
+                else:
+                    err = call("pause", "error")
+                    assert not err["ok"] and err.get("automaticStopped") is True, err
+                sel = call("select-role", "selection", role="normal", seq=7)
+                assert sel["role"] == "normal" and sel["seq"] == 7
+            finally:
+                worker.stdin.close()
+                assert worker.wait(timeout=15) == 0
+    # [E] Verify queued vs applied deferred selection with monotonic seq over real CCWorker IPC.
+    for fail_defer in (False, True):
+        if signal.exists():
+            signal.unlink()
+        done_flag = signal.parent / ("defer_done_" + ("fail" if fail_defer else "ok"))
+        if done_flag.exists():
+            done_flag.unlink()
+        extra = {"CC_FIXTURE_SKIN_ENABLE": "1", "CC_FIXTURE_SKIN_DEFER_DONE": str(done_flag)}
+        if fail_defer:
+            extra["CC_FIXTURE_SKIN_DEFER_FAIL"] = "1"
+        env = dict(os.environ, CC_FIXTURE_UU=str(signal), **extra)
+        with subprocess.Popen([binary, "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              bufsize=0, env=env) as worker:
+            def receive(event):
+                assert select.select([worker.stdout], [], [], 15)[0], f"timeout awaiting {event}"
+                data = json.loads(worker.stdout.readline())
+                assert data["event"] == event, data
+                return data
+
+            def call(cmd, event=None, **kwargs):
+                worker.stdin.write((json.dumps(dict(cmd=cmd, **kwargs)) + "\n").encode())
+                return receive(event or cmd)
+
+            try:
+                assert receive("ready")["ok"]
+                assert call("activate", "trial", backend="skin", mode="full", size=40)["ok"]
+                q = call("select-role", "selection", role="text", seq=42)
+                assert q["ok"] and q["queued"] and not q["applied"] and q["seq"] == 42 and q["appliedRole"] == "auto", q
+                # [R3-E] Worker itself MUST reject confirm while select-role is still queued and keep trial!
+                cd = call("confirm", "confirm-deferred")
+                assert not cd["ok"] and cd["queued"], cd
+                done_flag.touch()
+                fin = receive("selection")
+                assert fin["seq"] == 42 and not fin["queued"], fin
+                if fail_defer:
+                    assert not fin["ok"] and not fin["applied"] and fin["appliedRole"] == "auto", fin
+                else:
+                    assert fin["ok"] and fin["applied"] and fin["appliedRole"] == "text", fin
+                    assert call("confirm", "active")["ok"]
+            finally:
+                worker.stdin.close()
+                assert worker.wait(timeout=15) == 0
+    # [R3-E] Deferred first activation in Secure Input MUST reject confirm until applied!
+    done_start = signal.parent / "defer_start_done"
+    if done_start.exists():
+        done_start.unlink()
+    env_start = dict(os.environ, CC_FIXTURE_UU=str(signal), CC_FIXTURE_SKIN_ENABLE="1",
+                     CC_FIXTURE_SKIN_DEFER_START="1", CC_FIXTURE_SKIN_DEFER_DONE=str(done_start))
+    with subprocess.Popen([binary, "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          bufsize=0, env=env_start) as worker:
+        def receive(event):
+            assert select.select([worker.stdout], [], [], 15)[0], f"timeout awaiting {event}"
+            data = json.loads(worker.stdout.readline())
+            assert data["event"] == event, data
+            return data
+
+        def call(cmd, event=None, **kwargs):
+            worker.stdin.write((json.dumps(dict(cmd=cmd, **kwargs)) + "\n").encode())
+            return receive(event or cmd)
+
+        try:
+            assert receive("ready")["ok"]
+            tr = call("activate", "trial", backend="skin", mode="full", size=40, role="text", seq=1)
+            assert tr["ok"] and tr["queued"] and not tr["applied"] and tr["appliedRole"] == "auto" and tr.get("seq") == 1, tr
+            cd = call("confirm", "confirm-deferred")
+            assert not cd["ok"] and cd["queued"], cd
+            # [R4 P1-4] Release deferred activation while immediately submitting link(seq=2):
+            # initial text completion MUST preserve seq=1 so CCApp never confuses it with link(seq=2)!
+            done_start.touch()
+            worker.stdin.write((json.dumps(dict(cmd="select-role", role="link", seq=2)) + "\n").encode())
+            fin = receive("selection")
+            assert fin["ok"] and fin["applied"] and not fin["queued"] and fin["appliedRole"] == "text" and fin.get("seq") == 1, fin
+            sel2 = receive("selection")
+            assert sel2["ok"] and sel2.get("seq") == 2 and sel2["role"] == "link", sel2
+            if sel2["queued"]:
+                sel2 = receive("selection")
+            assert sel2["ok"] and sel2["applied"] and not sel2["queued"] and sel2["appliedRole"] == "link" and sel2.get("seq") == 2, sel2
+            assert call("confirm", "active")["ok"]
+        finally:
+            worker.stdin.close()
+            assert worker.wait(timeout=15) == 0
+    # [R3-B] restore / stop failure MUST include automaticStopped=True on restored event!
+    for cmd_name in ("restore", "stop"):
+        env_cmd = dict(os.environ, CC_FIXTURE_UU=str(signal), CC_FIXTURE_SKIN_ENABLE="1",
+                       CC_FIXTURE_SKIN_RESTORE_ON_CMD_FAIL="1")
+        with subprocess.Popen([binary, "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              bufsize=0, env=env_cmd) as worker:
+            def receive(event):
+                assert select.select([worker.stdout], [], [], 15)[0], f"timeout awaiting {event}"
+                data = json.loads(worker.stdout.readline())
+                assert data["event"] == event, data
+                return data
+
+            def call(cmd, event=None, **kwargs):
+                worker.stdin.write((json.dumps(dict(cmd=cmd, **kwargs)) + "\n").encode())
+                return receive(event or cmd)
+
+            try:
+                assert receive("ready")["ok"]
+                assert call("activate", "trial", backend="skin", mode="full", size=40)["ok"]
+                assert call("confirm", "active")["ok"]
+                res = call(cmd_name, "restored")
+                assert not res["ok"] and res.get("automaticStopped") is True, res
+            finally:
+                worker.stdin.close()
+                assert worker.wait(timeout=15) == 0
+    print("PASS skin UU/pause/restore/stop automaticStopped & worker confirm-deferred guards")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--observe-live-uu", action="store_true",
@@ -114,6 +260,7 @@ def main():
         exercise(binary, signal, live)
         if not live:
             exercise(binary, signal, live, fail=True)
+            exercise_skin_faults(binary, signal)
 
 
 if __name__ == "__main__":

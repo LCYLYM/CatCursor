@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>A little cat for your Mac pointer.</b><br>
-  happycatdogt's V1.7 animated cursors on macOS, with native hardware cursor support and full-frame skin mode.
+  happycatdogt's V1.7 animated cursors on macOS, powered by a system-cursor-layer 30 fps full-frame engine and a lightweight 24-frame mode.
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Source 2.1.4" src="https://img.shields.io/badge/source-2.1.4-61733c?style=flat-square">
+  <img alt="Source 2.1.5" src="https://img.shields.io/badge/source-2.1.5-61733c?style=flat-square">
   <img alt="macOS" src="https://img.shields.io/badge/platform-macOS-34382e?style=flat-square">
   <a href="LICENSE-CODE.txt"><img alt="Code license MIT" src="https://img.shields.io/badge/code-MIT-61733c?style=flat-square"></a>
 </p>
@@ -26,11 +26,11 @@
 
 <img src="Docs/media/details.gif" alt="Text, Link, and Move animations on a dark surface" width="720">
 
-CatCursor 2.1 brings [happycatdogt](https://b23.tv/9GbiRGo)'s **V1.7** cursor pack (17 roles, 1,128 frames, animated diagonal resize pointers, and updated hotspots) to macOS.
+CatCursor 2.1.5 brings [happycatdogt](https://b23.tv/9GbiRGo)'s **V1.7** cursor pack (17 roles, 1,128 original frames including the 206-frame normal cat and animated diagonal resize pointers, with updated hotspots) to macOS using a **system-cursor-layer 30 fps direct in-place engine**.
 
-- **Full-Frame Skin mode (default)**: Plays all 1,128 frames at full 30 fps and allows pinning any single cat desktop-wide, hardened with unconstrained edge tracking, Dock/app-switch cursor retention, automatic conflict yielding on secure input or screenshots, and one-click pause.
-- **Stable Native mode**: Registers 29 active system cursor slots directly with macOS WindowServer without hiding the system pointer or drawing an overlay. Restores the original cursors when a UU Remote session is detected. Uses motion-aware crisp 24-frame sampling.
-- **Reversible by design**: 20-second confirmation trial, atomic backup journal, independent crash-recovery guardian, global restore shortcut (`⌃⌥⌘R`), and optional login autostart.
+- **System Full-Frame 30 fps (default, formerly Full-Frame Skin)**: Removes the floating overlay window and `CGDisplayHideCursor` completely. Combines a 17-role atomic frame-0 anti-flicker base with live 30 fps in-place updates on the active system cursor slot, cross-process zero-flicker anti-reset protection, and a stationary anti-fight guard (automatically falling back to per-connection private frames for uncovered slots or custom web CSS cursors). Pointer movement is handled 100% natively by macOS `WindowServer`, delivering smooth 30 fps full-frame animation (206-frame normal cat) with zero flicker during high-speed text hovering, zero stutter during Skydive recording/dragging, and zero blind spots on Touch ID, Bluetooth, and Control Center dialogs. Full single-cat pinning is preserved.
+- **Lightweight 24-Frame (formerly Stable Native)**: Registers 29 active system cursor slots once with motion-aware crisp 24-frame sampling and zero background frame switching.
+- **Reversible by design**: 20-second confirmation trial, tri-state slot verification with atomic backup journal, independent `--guardian` crash recovery with zero residue, automatic Secure Input (password field) protection with deferred activation, UU Remote yielding, global restore shortcut (`⌃⌥⌘R`), and optional login autostart.
 
 <img src="Docs/media/gallery.png" alt="All 17 cat cursor roles and frame counts" width="100%">
 
@@ -38,40 +38,37 @@ CatCursor 2.1 brings [happycatdogt](https://b23.tv/9GbiRGo)'s **V1.7** cursor pa
 
 | Mode | Characteristics | Best For |
 | :-- | :-- | :-- |
-| **Full-Frame Skin (default)** | Full 30 fps (all 1,128 frames), single-cat pinning, secure input handoff and screenshot visibility control | Full original animation fidelity or pinning a single favorite cat |
-| **Stable Native** | Hardware cursor plane (29 slots), zero overlay, near-zero idle CPU, motion-aware 24-frame optimization, display/wake self-healing | Screenshot tools, multi-display dragging, avoiding overlays |
+| **System Full-Frame (default)** | Runs directly on the macOS system cursor layer with zero overlay and zero hidden cursor; 17-role atomic frame-0 base + live 30 fps in-place active-slot streaming (all 1,128 frames, 206-frame normal cat) + single-cat pinning | Everyday full-fidelity 30 fps animation with zero flicker on text hover and zero lag under Skydive, Control Center, and Touch ID |
+| **Lightweight 24-Frame** | One-shot system cursor registration (29 slots, motion-aware 24-frame optimization), zero background switching, display/wake self-healing | Minimalists who do not need 206-frame loops and want zero background frame ticks |
 
-**Source version 2.1.1** checks that the old overlay has left the onscreen window list before enabling Stable Native. This fixes a stale second cat after a mode switch. Full-Frame checks less often at rest, and the preview timer stops when the panel is hidden.
+### What changed in 2.1.5: Control Center, Touch ID, and screenshots
 
-Full-Frame retries ordering when macOS reports complete occlusion. If the cat remains covered, the system pointer takes over until the overlay is visible again. Protected dialogs may display the system arrow.
+Starting in **2.1.5**, System Full-Frame runs entirely on the macOS system cursor plane without a floating overlay window:
 
-### Control Center and screenshots
-
-Starting in **2.1.4**, Full-Frame hands the animation to macOS as the pointer enters the menu bar, before you open Control Center. The same cat, size and hotspot stay in use while you adjust sound or choose a Bluetooth device. The desktop overlay resumes once you leave the menu bar and close the panel.
-
-The checkbox next to the size slider allows the cat to appear in screenshots. It is off by default and takes effect immediately in Full-Frame. In the menu bar, in Control Center and in Stable Native, the capture tool’s own pointer setting also affects visibility. Single-window captures can omit the overlay, and some tools ignore window sharing preferences. Pause CatCursor from the menu bar if the cat must stay out of the capture.
+- **Control Center, Bluetooth, and menu bar**: Uses the exact same system cursor plane as the desktop, so moving into the menu bar, opening Control Center, picking a Bluetooth device, or dragging volume sliders needs zero mode switching and never flickers.
+- **Touch ID and system permission prompts**: Because the system pointer is never hidden, protected security dialogs (`CoreAuthentication` / `SecurityAgent`) have zero cursor blind spots. When Secure Input (password fields) or a security layer reclaims the pointer, CatCursor backs off cleanly and resumes once you leave.
+- **Screenshots and third-party screen recorders**: The checkbox next to the size slider ("Keep cat during system screenshots", off by default) automatically yields to the original system pointer whenever macOS's built-in screenshot tool (`screencaptureui`) opens, unless enabled. Because the system cursor plane shares macOS's standard cursor capture pipeline (`sharing=1`), whether third-party recorders (such as Skydive or OBS) capture the cat is controlled by each recorder's own "Show cursor" setting. Use one-click "Pause" in the menu bar whenever you need a guaranteed cursor-free recording.
 
 ### Shake mouse pointer to locate
 
-Starting in **2.1.3**, quickly moving the mouse or a finger on the trackpad back and forth temporarily enlarges the Full-Frame cat to three times its usual size. The click point stays in place. Dragging does not activate the effect. To turn it off, disable “Shake mouse pointer to locate” in System Settings → Accessibility → Display. Stable Native leaves this behavior to macOS.
+Both modes operate on the system cursor layer, so macOS's built-in Accessibility feature ("System Settings → Accessibility → Display → Shake mouse pointer to locate") scales the pointer natively with accurate hotspots and zero extra CPU overhead.
 
 ### UU Remote and Skydive
 
-Starting in **2.1.2**, both modes yield when UU Remote’s server holds a display wake assertion. Stable Native restores the original cursors. Full-Frame withdraws its overlay and releases its cursor hide. The menu bar shows the reason. Both desktop and mobile connections can trigger this behavior.
-
-CatCursor waits at least five seconds and checks again before resuming confirmed settings. Manual pause stays in effect. Interrupted trials require a new activation. Restoring the system pointer cancels automatic resumption.
-
-Full-Frame also yields for about three seconds after the last global mouse event attributed to Skydive. Both signals must clear before it resumes. Detection is indirect and can miss sessions. Use ⌃⌥⌘R on the controlled Mac to restore the system pointer.
+- **UU Remote safety yielding**: Both modes detect when UU Remote's server holds a display wake assertion, immediately stopping frame switches, clearing private cursors, and atomically restoring the original system pointers (with a 5-second reconnect verification grace window; manual pause always takes precedence, and `⌃⌥⌘R` restores immediately). Detection relies on indirect signals and may miss some setups; use `⌃⌥⌘R` on the controlled Mac if the pointer is not visible remotely.
+- **Skydive runs at full 30 fps without stutter**: 2.1.5 no longer withdraws the cat or drops frames during Skydive activity. Because pointer tracking is handled directly by `WindowServer`, dragging windows and playing full 206-frame 30 fps animations stay smooth whether Skydive is running or paused. If UU Remote is active at the same time, UU Remote yielding still takes priority and resumes cleanly once UU disconnects.
 
 ## Download
 
-See the [2.1.4 release notes and SHA-256 checksums](https://github.com/LCYLYM/CatCursor/releases/tag/v2.1.4). If you're unsure which chip you have, choose Universal.
+See the [2.1.5 release notes and SHA-256 checksums](https://github.com/LCYLYM/CatCursor/releases/tag/v2.1.5). If you are unsure which chip you have, choose Universal.
 
 | Your Mac | Package | Minimum Build Target |
 | :-- | :-- | :-- |
-| Apple Silicon (M-series) | [Apple Silicon DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.4/CatCursor-2.1.4-AppleSilicon.dmg) | macOS 11.0 |
-| Intel | [Intel DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.4/CatCursor-2.1.4-Intel.dmg) | macOS 10.15 |
-| Both architectures | [Universal DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.4/CatCursor-2.1.4-Universal.dmg) | Per architecture |
+| Apple Silicon (M-series) | [Apple Silicon DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.5/CatCursor-2.1.5-AppleSilicon.dmg) | macOS 11.0 |
+| Intel | [Intel DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.5/CatCursor-2.1.5-Intel.dmg) | macOS 10.15 |
+| Both architectures | [Universal DMG](https://github.com/LCYLYM/CatCursor/releases/download/v2.1.5/CatCursor-2.1.5-Universal.dmg) | Per architecture |
+
+**Verified on hardware: Apple Silicon / macOS 27.0.1 (System Full-Frame 30 fps direct in-place engine, zero-flicker text hover, Skydive recording/drag, Control Center/Touch ID, Lightweight 24-Frame, atomic rollback, and safety transactions).** Intel and older macOS releases remain unverified on physical hardware; see [Docs/TESTING.md](Docs/TESTING.md).
 
 ## Build & Verify from Source
 

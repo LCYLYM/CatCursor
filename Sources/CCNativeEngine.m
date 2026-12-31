@@ -23,16 +23,31 @@ typedef struct {
     SetCoreFn setCore; SetNamedFn setNamed; RemoveFn removeCur; DataSizeFn dataSize; SetSysFn setSys;
 } NativeAPI;
 
+typedef NS_ENUM(NSInteger, CCSlotQueryState) {
+    CCSlotStateMissing = 0,
+    CCSlotStateExists = 1,
+    CCSlotStateUnknown = 2,
+};
+
 @interface CCNativeEngine () { NativeAPI _api; }
-@property(nonatomic,readwrite) BOOL available,running;
+@property(nonatomic,readwrite) BOOL available,running,hasInconsistentSlots;
 @property(nonatomic,readwrite,copy) NSString *unavailableReason;
 @property(nonatomic,strong) NSMutableArray<NSString*> *operationErrors;
 @property(nonatomic,strong) NSArray<NSDictionary*> *activeReplacements;
 @property(nonatomic,strong) NSArray<NSString*> *lastSkipped;
-@property(nonatomic,copy) NSString *activeMode,*primarySlot;
+@property(nonatomic,copy) NSString *activeMode,*primarySlot,*activeForcedRole;
 @property(nonatomic) NSInteger activePointSize;
 - (NSDictionary *)captureNamed:(NSString *)identifier includeBytes:(BOOL)includeBytes;
 - (NSDictionary *)captureCore:(int)index identifier:(NSString *)identifier includeBytes:(BOOL)includeBytes;
+- (CGError)queryRegisteredSlotDataSize:(NSString *)identifier size:(size_t *)outSize;
+- (CCSlotQueryState)querySlotState:(NSString *)identifier;
+- (CGError)removeRegisteredSlot:(NSString *)identifier globally:(BOOL)globally;
+- (NSDictionary *)readJournal:(NSError **)error;
+- (BOOL)writeJournal:(NSDictionary *)journal error:(NSError **)error;
+- (BOOL)clearJournal:(NSError **)error;
+- (NSString *)sessionIdentity:(NSError **)error;
+- (NSDictionary *)loadManifest:(NSError **)error;
+- (BOOL)isConsoleSession;
 - (BOOL)registerEntry:(NSDictionary *)entry allowRetryRemove:(BOOL)allowRetry;
 - (BOOL)restoreEntry:(NSDictionary *)entry;
 @end
@@ -126,7 +141,7 @@ typedef struct {
 
 static int arm(void *v){
     Transaction *t=v; NSError *e=nil;
-    if(!CCWriteJournal(t->journal,&e)){[t->engine.operationErrors addObject:e.localizedDescription?:@"backup write failed"];return -1;}
+    if(![t->engine writeJournal:t->journal error:&e]){[t->engine.operationErrors addObject:e.localizedDescription?:@"backup write failed"];return -1;}
     return 0;
 }
 static int applyOne(void *v,size_t i){
@@ -153,7 +168,7 @@ static int restoreOne(void *v,size_t i){
 }
 static int clearJournal(void *v){
     Transaction *t=v; NSError *e=nil;
-    if(!CCClearJournal(&e)){[t->engine.operationErrors addObject:e.localizedDescription?:@"journal clear failed"];return -1;}
+    if(![t->engine clearJournal:&e]){[t->engine.operationErrors addObject:e.localizedDescription?:@"journal clear failed"];return -1;}
     return 0;
 }
 
@@ -209,11 +224,32 @@ static int clearJournal(void *v){
     if(err!=kCGErrorSuccess||!raw){if(raw)CFRelease(raw);return nil;}
     return [self packageCaptured:identifier size:size hot:hot frames:frames seconds:seconds images:CFBridgingRelease(raw) includeBytes:includeBytes];
 }
-- (BOOL)slotExistsInRegistry:(NSString *)identifier{
-    if(!_api.dataSize)return YES;
-    size_t sz=0;
-    return _api.dataSize(_api.connection(),(char*)identifier.UTF8String,&sz)==kCGErrorSuccess&&sz>0;
+- (CGError)queryRegisteredSlotDataSize:(NSString *)identifier size:(size_t *)outSize{
+    if(!_api.connection||!_api.dataSize||!validIdentifier(identifier))return kCGErrorNotImplemented;
+    int cid=_api.connection();
+    if(!cid)return kCGErrorInvalidConnection;
+    return _api.dataSize(cid,(char*)identifier.UTF8String,outSize);
 }
+- (CCSlotQueryState)querySlotState:(NSString *)identifier{
+    if(!validIdentifier(identifier))return CCSlotStateUnknown;
+    size_t sz=0;
+    CGError err=[self queryRegisteredSlotDataSize:identifier size:&sz];
+    if(err==kCGErrorSuccess)return sz>0?CCSlotStateExists:CCSlotStateUnknown;
+    if(err==kCGErrorRangeCheck)return CCSlotStateMissing;
+    return CCSlotStateUnknown;
+}
+- (CGError)removeRegisteredSlot:(NSString *)identifier globally:(BOOL)globally{
+    if(!_api.connection||!_api.removeCur||!validIdentifier(identifier))return kCGErrorNotImplemented;
+    int cid=_api.connection();
+    if(!cid)return kCGErrorInvalidConnection;
+    return _api.removeCur(cid,(char*)identifier.UTF8String,(bool)globally);
+}
+- (NSDictionary *)readJournal:(NSError **)error{return CCReadJournal(error);}
+- (BOOL)writeJournal:(NSDictionary *)journal error:(NSError **)error{return CCWriteJournal(journal,error);}
+- (BOOL)clearJournal:(NSError **)error{return CCClearJournal(error);}
+- (NSString *)sessionIdentity:(NSError **)error{return CCSessionIdentity(error);}
+- (NSDictionary *)loadManifest:(NSError **)error{return CCLoadManifest(error);}
+- (BOOL)isConsoleSession{return CCIsConsoleSession();}
 - (BOOL)registerEntry:(NSDictionary *)entry allowRetryRemove:(BOOL)allowRetry{
     if(!validEntry(entry)||[entry[@"removeOnRestore"] boolValue]){[self.operationErrors addObject:@"拒绝注册无效指针记录。"];return NO;}
     NSMutableArray *images=[NSMutableArray array];
@@ -258,11 +294,19 @@ static int clearJournal(void *v){
     if(!validEntry(entry))return NO;
     NSString *name=entry[@"id"];
     if([entry[@"removeOnRestore"] boolValue]){
-        if(!_api.removeCur)return NO;
-        int cid=_api.connection();
-        CGError e=_api.removeCur(cid,(char*)name.UTF8String,true);
-        if(e!=kCGErrorSuccess)e=_api.removeCur(cid,(char*)name.UTF8String,false);
-        return e==kCGErrorSuccess||![self slotExistsInRegistry:name];
+        CGError eGlobal=[self removeRegisteredSlot:name globally:YES];
+        if(eGlobal!=kCGErrorSuccess){
+            (void)[self removeRegisteredSlot:name globally:NO];
+        }
+        CCSlotQueryState state=[self querySlotState:name];
+        if(eGlobal==kCGErrorSuccess&&state==CCSlotStateExists){
+            usleep(10000);
+            state=[self querySlotState:name];
+        }
+        if(state==CCSlotStateMissing)return YES;
+        [self.operationErrors addObject:[NSString stringWithFormat:@"%@ 编号槽移除未确认（remove=%d state=%ld），已保留原备份。",name,(int)eGlobal,(long)state]];
+        CCLog(self.operationErrors.lastObject);
+        return NO;
     }
     return [self registerEntry:entry allowRetryRemove:YES];
 }
@@ -272,70 +316,113 @@ static int clearJournal(void *v){
     if(_api.setSys)_api.setSys(cid,0);
     if(_api.setCore)_api.setCore(cid,0);
 }
+- (NSDictionary *)encodePayloadForRole:(NSDictionary *)role mode:(NSString *)mode pointSize:(NSInteger)pointSize error:(NSError **)error{
+    NSDictionary *variant=role[@"variants"][mode];
+    if(!variant||[variant[@"frames"] unsignedIntegerValue]>24){
+        if(error)*error=CCError(9,@"原生接口最多支持 24 帧，请选择顺滑或切换系统全帧模式。");
+        return nil;
+    }
+    NSMutableArray *imageData=[NSMutableArray array];
+    for(NSNumber *scale in @[@1,@2]){
+        CGImageRef strip=CCLoadVariantStrip(role,mode,(size_t)(pointSize*scale.integerValue),error);
+        if(!strip)return nil;
+        NSData *pngData=CCEncodePNG(strip); CGImageRelease(strip);
+        if(!pngData){if(error)*error=CCError(8,@"素材编码失败；未修改指针。");return nil;}
+        [imageData addObject:pngData];
+    }
+    NSArray *repHashes=imageHashes(imageData);
+    return @{@"width":@(pointSize),@"height":@(pointSize),
+             @"x":@([role[@"hotspotX"] doubleValue]*pointSize),@"y":@([role[@"hotspotY"] doubleValue]*pointSize),
+             @"frames":variant[@"frames"],@"seconds":variant[@"secondsPerFrame"],
+             @"images":imageData,@"pixelHashes":repHashes?:@[]};
+}
 - (NSDictionary *)applyMode:(NSString *)mode pointSize:(NSInteger)pointSize monitor:(CCRemoteActivity *)monitor{
+    return [self applyMode:mode pointSize:pointSize forcedRole:nil monitor:monitor];
+}
+- (NSDictionary *)applyMode:(NSString *)mode pointSize:(NSInteger)pointSize forcedRole:(NSString *)forcedRole monitor:(CCRemoteActivity *)monitor{
     [self.operationErrors removeAllObjects]; NSError *error=nil;
     if(!self.available)return @{@"ok":@NO,@"message":self.unavailableReason};
     NSOperatingSystemVersion os=NSProcessInfo.processInfo.operatingSystemVersion;
-    if(os.majorVersion<13)return @{@"ok":@NO,@"message":@"原生指针模式需要 macOS 13 或更高版本，可切换到完整全帧模式。"};
+    if(os.majorVersion<13)return @{@"ok":@NO,@"message":@"原生指针模式需要 macOS 13 或更高版本。"};
     if(![@[@"compatible",@"full",@"smooth",@"static"] containsObject:mode]||!CCValidPointSize(pointSize))
         return @{@"ok":@NO,@"message":@"动画模式或尺寸非法。"};
-    if(!CCIsConsoleSession())return @{@"ok":@NO,@"message":@"当前不是前台图形登录会话，未修改指针。"};
-    NSDictionary *pending=CCReadJournal(&error);
+    if(![self isConsoleSession])return @{@"ok":@NO,@"message":@"当前不是前台图形登录会话，未修改指针。"};
+    NSDictionary *pending=[self readJournal:&error];
     if(error||pending)return @{@"ok":@NO,@"message":error.localizedDescription?:@"存在尚未恢复的会话，请先恢复再切换。"};
-    NSString *identity=CCSessionIdentity(&error); if(!identity)return @{@"ok":@NO,@"message":error.localizedDescription};
-    NSDictionary *manifest=CCLoadManifest(&error); if(!manifest)return @{@"ok":@NO,@"message":error.localizedDescription};
+    NSString *identity=[self sessionIdentity:&error]; if(!identity)return @{@"ok":@NO,@"message":error.localizedDescription};
+    NSDictionary *manifest=[self loadManifest:&error]; if(!manifest)return @{@"ok":@NO,@"message":error.localizedDescription};
+
+    NSString *pinnedID=(forcedRole.length&&![forcedRole isEqual:@"auto"])?forcedRole:nil;
+    NSDictionary *pinnedPayload=nil;
+    if(pinnedID){
+        NSDictionary *pinnedRole=nil;
+        for(NSDictionary *r in manifest[@"roles"])if([r[@"id"] isEqual:pinnedID]){pinnedRole=r;break;}
+        if(!pinnedRole)return @{@"ok":@NO,@"message":@"固定指针角色非法。"};
+        if([pinnedRole[@"variants"][mode][@"frames"] unsignedIntegerValue]>24)
+            return @{@"ok":@NO,@"code":@"native-frame-limit",@"message":@"原生接口最多支持 24 帧，请选择顺滑或切换系统全帧模式。"};
+        pinnedPayload=[self encodePayloadForRole:pinnedRole mode:mode pointSize:pointSize error:&error];
+        if(!pinnedPayload)return @{@"ok":@NO,@"message":error.localizedDescription?:@"缺少素材；未修改指针。"};
+    }
 
     __attribute__((objc_precise_lifetime)) NSMutableArray *originals=[NSMutableArray array],*replacements=[NSMutableArray array],*skipped=[NSMutableArray array];
     NSMutableSet *seen=[NSMutableSet set];
-    BOOL hasNamedArrowS=[self slotExistsInRegistry:@"com.apple.coregraphics.ArrowS"];
-    BOOL hasNamedArrow=hasNamedArrowS||[self slotExistsInRegistry:@"com.apple.coregraphics.Arrow"];
-    BOOL hasNamedIBeamS=[self slotExistsInRegistry:@"com.apple.coregraphics.IBeamS"];
-    BOOL hasNamedIBeam=hasNamedIBeamS||[self slotExistsInRegistry:@"com.apple.coregraphics.IBeam"];
+    CCSlotQueryState arrowSState=[self querySlotState:@"com.apple.coregraphics.ArrowS"];
+    CCSlotQueryState arrowState=[self querySlotState:@"com.apple.coregraphics.Arrow"];
+    CCSlotQueryState ibeamSState=[self querySlotState:@"com.apple.coregraphics.IBeamS"];
+    CCSlotQueryState ibeamState=[self querySlotState:@"com.apple.coregraphics.IBeam"];
+    if(arrowSState==CCSlotStateUnknown||arrowState==CCSlotStateUnknown){
+        return @{@"ok":@NO,@"message":@"无法可靠查询主箭头槽位状态，未修改指针。"};
+    }
+    BOOL hasNamedArrowS=(arrowSState==CCSlotStateExists);
+    BOOL hasNamedArrow=hasNamedArrowS||(arrowState==CCSlotStateExists);
+    BOOL hasNamedIBeamS=(ibeamSState==CCSlotStateExists);
+    BOOL hasNamedIBeam=hasNamedIBeamS||(ibeamState==CCSlotStateExists);
 
     for(NSDictionary *role in manifest[@"roles"]){
         NSArray *ids=role[@"macIdentifiers"]; if(!ids.count)continue;
-        NSDictionary *variant=role[@"variants"][mode];
-        if([variant[@"frames"] unsignedIntegerValue]>24)return @{@"ok":@NO,@"code":@"native-frame-limit",@"message":@"原生接口最多支持 24 帧，请选择顺滑或切换完整全帧模式。"};
-        NSMutableArray *imageData=[NSMutableArray array];
-        for(NSNumber *scale in @[@1,@2]){
-            CGImageRef strip=CCLoadVariantStrip(role,mode,(size_t)(pointSize*scale.integerValue),&error);
-            if(!strip)return @{@"ok":@NO,@"message":error.localizedDescription?:@"缺少素材；未修改指针。"};
-            NSData *pngData=CCEncodePNG(strip); CGImageRelease(strip);
-            if(!pngData)return @{@"ok":@NO,@"message":@"素材编码失败；未修改指针。"};
-            [imageData addObject:pngData];
+        NSDictionary *payload=pinnedPayload;
+        if(!payload){
+            NSDictionary *variant=role[@"variants"][mode];
+            if([variant[@"frames"] unsignedIntegerValue]>24)return @{@"ok":@NO,@"code":@"native-frame-limit",@"message":@"原生接口最多支持 24 帧，请选择顺滑或切换系统全帧模式。"};
+            payload=[self encodePayloadForRole:role mode:mode pointSize:pointSize error:&error];
+            if(!payload)return @{@"ok":@NO,@"message":error.localizedDescription?:@"缺少素材；未修改指针。"};
         }
-        NSArray *repHashes=imageHashes(imageData);
         for(NSString *name in ids){
             if(!validIdentifier(name)||[seen containsObject:name])continue;
             [seen addObject:name];
             // On macOS 26+, ArrowS/IBeamS are the canonical backing slots that drive Arrow/IBeam and CoreCursor 0/1.
             if([name isEqual:@"com.apple.coregraphics.Arrow"]&&hasNamedArrowS)continue;
-            if([name isEqual:@"com.apple.coregraphics.IBeam"]&&hasNamedIBeamS)continue;
-            // Skip legacy cursor.0/1 when system uses named Arrow/IBeam and numbered slot is unregistered.
-            if([name isEqual:@"com.apple.cursor.0"]&&hasNamedArrow&&![self slotExistsInRegistry:name])continue;
-            if([name isEqual:@"com.apple.cursor.1"]&&hasNamedIBeam&&![self slotExistsInRegistry:name])continue;
-            if([name hasPrefix:@"com.apple.coregraphics."]&&![self slotExistsInRegistry:name])continue;
+            if([name isEqual:@"com.apple.coregraphics.IBeam"]&&(hasNamedIBeamS||ibeamSState==CCSlotStateUnknown))continue;
+            CCSlotQueryState slotState=[self querySlotState:name];
+            if(slotState==CCSlotStateUnknown){
+                if(isPrimaryArrow(name))return @{@"ok":@NO,@"message":@"无法可靠查询主箭头槽位状态，未修改指针。"};
+                [skipped addObject:[NSString stringWithFormat:@"%@（槽位状态未知，保持原状）",name]];
+                continue;
+            }
+            // Skip legacy cursor.0/1 when system uses named Arrow/IBeam and numbered slot is confirmed absent.
+            if([name isEqual:@"com.apple.cursor.0"]&&hasNamedArrow&&slotState==CCSlotStateMissing)continue;
+            if([name isEqual:@"com.apple.cursor.1"]&&(hasNamedIBeam||ibeamSState==CCSlotStateUnknown||ibeamState==CCSlotStateUnknown)&&slotState==CCSlotStateMissing)continue;
+            if([name hasPrefix:@"com.apple.coregraphics."]&&slotState==CCSlotStateMissing)continue;
 
             NSDictionary *base=nil;
-            if([self slotExistsInRegistry:name]){
+            if(slotState==CCSlotStateExists){
                 base=[self captureNamed:name includeBytes:YES];
                 if(!base){[skipped addObject:[NSString stringWithFormat:@"%@（原图超限或不可备份，保持原状）",name]];continue;}
-            }else if([name hasPrefix:@"com.apple.cursor."]){
+            }else if([name hasPrefix:@"com.apple.cursor."]&&slotState==CCSlotStateMissing){
                 base=[self captureCore:name.pathExtension.intValue identifier:name includeBytes:YES];
                 if(!base){[skipped addObject:[NSString stringWithFormat:@"%@（未初始化，保持原状）",name]];continue;}
                 NSMutableDictionary *m=[base mutableCopy]; m[@"removeOnRestore"]=@YES; base=m;
             }else continue;
 
-            NSDictionary *replacement=@{@"id":name,@"width":@(pointSize),@"height":@(pointSize),
-                @"x":@([role[@"hotspotX"] doubleValue]*pointSize),@"y":@([role[@"hotspotY"] doubleValue]*pointSize),
-                @"frames":variant[@"frames"],@"seconds":variant[@"secondsPerFrame"],@"images":imageData,@"pixelHashes":repHashes?:@[]};
+            NSMutableDictionary *replacement=[payload mutableCopy];
+            replacement[@"id"]=name;
             if(!validEntry(replacement))return @{@"ok":@NO,@"message":@"指针参数校验失败。"};
             if(isPrimaryArrow(name)){[originals insertObject:base atIndex:0];[replacements insertObject:replacement atIndex:0];}
             else{[originals addObject:base];[replacements addObject:replacement];}
         }
     }
     if(originals.count==0||!isPrimaryArrow(originals[0][@"id"])||originals.count>CC_MAX_SLOTS){
-        return @{@"ok":@NO,@"message":@"无法可靠备份主箭头，已拒绝原生启用；可切换到完整全帧模式。",@"skipped":skipped};
+        return @{@"ok":@NO,@"message":@"无法可靠备份主箭头，已拒绝原生启用。",@"skipped":skipped};
     }
     // Preparing the artwork and snapshot takes time. A connection can begin
     // after the worker's initial check. Recheck before the first write.
@@ -348,13 +435,89 @@ static int clearJournal(void *v){
     CCResult result=cc_apply_transaction(&ops,originals.count);
     [self showArrow];
     if(result==CC_OK){
-        self.running=YES; self.activeReplacements=[applied copy]; self.lastSkipped=[skipped copy];
+        self.running=YES; self.hasInconsistentSlots=NO; self.activeReplacements=[applied copy]; self.lastSkipped=[skipped copy];
         self.activeMode=mode; self.activePointSize=pointSize; self.primarySlot=originals[0][@"id"];
-    }else{self.running=NO; self.activeReplacements=nil;}
+        self.activeForcedRole=pinnedID;
+    }else{self.running=NO; self.hasInconsistentSlots=NO; self.activeReplacements=nil; self.activeForcedRole=nil;}
     CCLog([NSString stringWithFormat:@"native apply mode=%@ size=%ld applied=%lu skipped=%lu result=%s",mode,(long)pointSize,(unsigned long)applied.count,(unsigned long)skipped.count,cc_result_name(result)]);
     return @{@"ok":@(result==CC_OK),@"backend":@"native",@"result":@(result),
-             @"message":result==CC_OK?@"稳定原生已进入 20 秒试用，确认后长期保持。":[NSString stringWithFormat:@"原生启用未完成：%s。",cc_result_name(result)],
+             @"message":result==CC_OK?@"轻量 24 帧已进入 20 秒试用，确认后长期保持。":[NSString stringWithFormat:@"原生启用未完成：%s。",cc_result_name(result)],
              @"appliedSlots":@(result==CC_OK?applied.count:0),@"skipped":skipped,@"errors":[self.operationErrors copy]};
+}
+- (BOOL)updateSlotsForForcedRole:(NSString *)forcedRole{
+    if(!self.running||!self.activeReplacements.count)return NO;
+    NSString *target=(forcedRole.length&&![forcedRole isEqual:@"auto"])?forcedRole:nil;
+    if(!self.hasInconsistentSlots&&((!target&&!self.activeForcedRole)||[target isEqual:self.activeForcedRole]))return YES;
+    NSDictionary *manifest=[self loadManifest:NULL];
+    if(!manifest)return NO;
+    NSMutableDictionary<NSString *,NSDictionary *> *slotToRole=[NSMutableDictionary dictionary];
+    NSDictionary *pinnedRole=nil;
+    for(NSDictionary *r in manifest[@"roles"]){
+        if(target&&[r[@"id"] isEqual:target])pinnedRole=r;
+        for(NSString *slot in r[@"macIdentifiers"])if(!slotToRole[slot])slotToRole[slot]=r;
+    }
+    if(target&&!pinnedRole)return NO;
+    // Prepare the complete payload plan for all slots BEFORE writing any slot.
+    NSMutableDictionary<NSString *,NSDictionary *> *payloadCache=[NSMutableDictionary dictionary];
+    NSMutableArray<NSDictionary *> *planned=[NSMutableArray arrayWithCapacity:self.activeReplacements.count];
+    for(NSDictionary *old in self.activeReplacements){
+        NSString *slot=old[@"id"];
+        NSDictionary *role=pinnedRole?:slotToRole[slot];
+        if(!role){[planned addObject:old];continue;}
+        NSString *rid=role[@"id"];
+        NSDictionary *payload=payloadCache[rid];
+        if(!payload){
+            payload=[self encodePayloadForRole:role mode:self.activeMode pointSize:self.activePointSize error:NULL];
+            if(!payload)return NO;
+            payloadCache[rid]=payload;
+        }
+        NSMutableDictionary *rep=[payload mutableCopy];
+        rep[@"id"]=slot;
+        if(!validEntry(rep))return NO;
+        [planned addObject:rep];
+    }
+    NSArray<NSDictionary *> *previous=[self.activeReplacements copy];
+    NSUInteger attempted=0;
+    BOOL allOK=YES;
+    for(NSUInteger i=0;i<planned.count;i++){
+        attempted=i+1;
+        if(![self registerEntry:planned[i] allowRetryRemove:YES]){
+            allOK=NO;
+            break;
+        }
+    }
+    if(allOK){
+        self.activeReplacements=[planned copy];
+        self.activeForcedRole=target;
+        self.hasInconsistentSlots=NO;
+        [self showArrow];
+        return YES;
+    }
+    // Roll back every attempted slot (including the slot that reported failure) so no mixed base remains.
+    BOOL rollbackOK=YES;
+    for(NSUInteger i=0;i<attempted;i++){
+        if(![self registerEntry:previous[i] allowRetryRemove:YES])rollbackOK=NO;
+    }
+    [self showArrow];
+    if(!rollbackOK){
+        self.hasInconsistentSlots=YES;
+        [self.operationErrors addObject:@"固定角色底座更新失败且回滚未完全恢复，已保留原备份。"];
+        CCLog(self.operationErrors.lastObject);
+    }else{
+        self.hasInconsistentSlots=NO;
+        CCLog([NSString stringWithFormat:@"native forced-role update failed target=%@ attempted=%lu/%lu rolled-back=1",
+               target?:@"auto",(unsigned long)attempted,(unsigned long)planned.count]);
+    }
+    return NO;
+}
+- (NSArray<NSString *> *)installedSlotNames{
+    if(!self.running||!self.activeReplacements.count)return @[];
+    NSMutableArray<NSString *> *names=[NSMutableArray arrayWithCapacity:self.activeReplacements.count];
+    for(NSDictionary *entry in self.activeReplacements){
+        NSString *name=entry[@"id"];
+        if(name.length)[names addObject:name];
+    }
+    return [names copy];
 }
 - (NSDictionary *)reapplyIfNeeded{
     if(!self.running||!self.activeReplacements.count||!self.primarySlot)return @{@"ok":@YES,@"reapplied":@NO};
@@ -377,7 +540,9 @@ static int clearJournal(void *v){
     NSDictionary *manifest=CCLoadManifest(NULL);
     for(NSDictionary *role in manifest[@"roles"]){
         for(NSString *name in role[@"macIdentifiers"]){
-            NSMutableDictionary *slot=[NSMutableDictionary dictionaryWithDictionary:@{@"id":name,@"exists":@([self slotExistsInRegistry:name])}];
+            CCSlotQueryState st=[self querySlotState:name];
+            NSString *stName=(st==CCSlotStateExists)?@"exists":((st==CCSlotStateMissing)?@"missing":@"unknown");
+            NSMutableDictionary *slot=[NSMutableDictionary dictionaryWithDictionary:@{@"id":name,@"exists":@(st==CCSlotStateExists),@"state":stName}];
             NSDictionary *reg=[self captureNamed:name includeBytes:NO];
             if(reg){NSMutableDictionary *s=[reg mutableCopy];[s removeObjectForKey:@"images"];slot[@"registered"]=s;}
             if([name hasPrefix:@"com.apple.cursor."]){
@@ -392,12 +557,15 @@ static int clearJournal(void *v){
 }
 - (NSDictionary *)restore{
     [self.operationErrors removeAllObjects]; NSError *error=nil;
-    self.running=NO; self.activeReplacements=nil;
-    NSDictionary *journal=CCReadJournal(&error);
-    if(!journal)return @{@"ok":@(error==nil),@"message":error.localizedDescription?:@"没有待恢复的原生指针会话。"};
-    NSString *identity=CCSessionIdentity(&error); if(!identity)return @{@"ok":@NO,@"message":error.localizedDescription};
+    NSDictionary *journal=[self readJournal:&error];
+    if(!journal){
+        if(error==nil){self.running=NO; self.hasInconsistentSlots=NO; self.activeReplacements=nil; self.activeForcedRole=nil;}
+        return @{@"ok":@(error==nil),@"message":error.localizedDescription?:@"没有待恢复的原生指针会话。"};
+    }
+    NSString *identity=[self sessionIdentity:&error]; if(!identity)return @{@"ok":@NO,@"message":error.localizedDescription};
     if(![identity isEqualToString:journal[@"session"]]){
         BOOL ok=CCArchiveStaleJournal(&error); CCLog(@"Older boot/login snapshot archived without replay.");
+        if(ok){self.running=NO; self.hasInconsistentSlots=NO; self.activeReplacements=nil; self.activeForcedRole=nil;}
         return @{@"ok":@(ok),@"message":ok?@"旧会话备份已归档，未重放到当前登录会话。":error.localizedDescription};
     }
     if(!self.available)return @{@"ok":@NO,@"message":@"无法调用恢复接口；原备份已保留。"};
@@ -408,6 +576,7 @@ static int clearJournal(void *v){
     CCOps ops={&tx,arm,applyOne,restoreOne,clearJournal};
     CCResult r=cc_restore_transaction(&ops,originals.count);
     [self showArrow];
+    if(r==CC_OK){self.running=NO; self.hasInconsistentSlots=NO; self.activeReplacements=nil; self.activeForcedRole=nil;}
     CCLog([NSString stringWithFormat:@"native restore result=%s",cc_result_name(r)]);
     return @{@"ok":@(r==CC_OK),@"result":@(r),@"message":r==CC_OK?@"已恢复系统原指针并完成像素校验。":@"部分槽位恢复未通过，备份已保留。",@"errors":[self.operationErrors copy]};
 }
